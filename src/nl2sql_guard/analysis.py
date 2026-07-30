@@ -146,6 +146,8 @@ class Scope:
     projected: list[ColumnRef] = field(default_factory=list)
     star_sources: list[str] = field(default_factory=list)
     predicates: list[exp.Expression] = field(default_factory=list)
+    where_predicates: list[exp.Expression] = field(default_factory=list)
+    outer_join_aliases: set[str] = field(default_factory=set)
     columns: list[ColumnRef] = field(default_factory=list)
 
     @property
@@ -395,7 +397,8 @@ def _build_scope(name: str, select: exp.Select, cte_grains: dict[str, frozenset[
                     src.multiplied_by.append(right.alias)
 
     # Predicates: WHERE conjuncts plus HAVING.
-    scope.predicates.extend(_conjuncts(select.args.get("where")))
+    scope.where_predicates.extend(_conjuncts(select.args.get("where")))
+    scope.predicates.extend(scope.where_predicates)
     having = select.args.get("having")
     if having is not None:
         scope.predicates.extend(_conjuncts(having.this if hasattr(having, "this") else having))
@@ -405,6 +408,11 @@ def _build_scope(name: str, select: exp.Select, cte_grains: dict[str, frozenset[
     for join in select.args.get("joins") or []:
         on = join.args.get("on")
         side = (join.args.get("side") or "").upper()
+        if side in {"LEFT", "RIGHT", "FULL"}:
+            target = join.this
+            alias = (getattr(target, "alias", "") or getattr(target, "name", "")).lower()
+            if alias:
+                scope.outer_join_aliases.add(alias)
         if on is not None and side not in {"LEFT", "RIGHT", "FULL"}:
             scope.predicates.extend(_conjuncts(on))
 
