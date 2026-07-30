@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nl2sql-guardrail"
+version = "0.1.0"
+description = "Static validation layer between a natural-language-to-SQL model and the warehouse: fan-out and grain analysis, metric contract conformance, cost bounds, policy checks, deterministic repair and calibrated confidence."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Sandeep Ponugoti", email = "sandeepponugoti123@gmail.com" }]
+keywords = ["nl2sql", "text-to-sql", "sqlglot", "duckdb", "semantic-layer", "guardrails", "data-quality"]
+classifiers = [
+  "Programming Language :: Python :: 3.11",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Database",
+]
+dependencies = [
+  "duckdb>=1.5",
+  "sqlglot>=25",
+  "numpy>=1.26",
+  "pandas>=2.0",
+  "scipy>=1.11",
+  "pyyaml>=6.0",
+  "jinja2>=3.1",
+  "rich>=13.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-cov>=5.0",
+  "ruff>=0.5",
+  "matplotlib>=3.8",
+  "playwright>=1.40",
+]
+
+[project.scripts]
+nl2sql-guard = "nl2sql_guard.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/sandeepponugoti/nl2sql-guardrail"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+nl2sql_guard = ["templates/*.j2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4"]
+ignore = ["E501"]
+
+[tool.coverage.run]
+source = ["src/nl2sql_guard"]
+omit = ["*/templates/*"]
