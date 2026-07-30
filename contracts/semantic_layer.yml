@@ -1,0 +1,275 @@
+# Semantic contract for the retail analytics warehouse.
+#
+# This file is curated by hand and reviewed like code. It is the single source
+# of truth the guardrail validates generated SQL against. See
+# docs/adr/0002-curated-file-contract-over-information-schema.md for why this is
+# a file rather than something inferred from the warehouse at run time.
+#
+# row_count and avg_row_bytes describe the PRODUCTION table, not the local
+# DuckDB sample created by `nl2sql-guard seed`. Cost estimates are therefore
+# production estimates; execution proofs run against the local sample.
+
+version: 3
+name: retail_analytics
+dialect: duckdb
+
+tables:
+
+  dim_customer:
+    description: One row per customer account. Slowly changing type 1.
+    grain: [customer_id]
+    row_count: 248000
+    days_of_history: null
+    time_column: null
+    columns:
+      - {name: customer_id,   type: BIGINT,  bytes: 8,  description: Surrogate key, unique.}
+      - {name: customer_name, type: VARCHAR, bytes: 24, description: Display name., pii: true}
+      - {name: email,         type: VARCHAR, bytes: 32, description: Primary contact email., pii: true}
+      - {name: phone,         type: VARCHAR, bytes: 16, description: Contact phone number., pii: true}
+      - {name: region,        type: VARCHAR, bytes: 10, description: "Sales region: AMER, EMEA, APAC."}
+      - {name: country,       type: VARCHAR, bytes: 12, description: ISO country name.}
+      - {name: segment,       type: VARCHAR, bytes: 12, description: "Commercial segment: enterprise, mid_market, smb."}
+      - {name: signup_date,   type: DATE,    bytes: 4,  description: Date the account was created.}
+      - {name: is_internal,   type: BOOLEAN, bytes: 1,  description: True for staff and load-test accounts. Excluded from every certified metric.}
+
+  dim_product:
+    description: One row per sellable product.
+    grain: [product_id]
+    row_count: 11800
+    days_of_history: null
+    time_column: null
+    columns:
+      - {name: product_id,   type: BIGINT,  bytes: 8,  description: Surrogate key, unique.}
+      - {name: product_name, type: VARCHAR, bytes: 28, description: Display name.}
+      - {name: category,     type: VARCHAR, bytes: 14, description: Top level merchandising category.}
+      - {name: subcategory,  type: VARCHAR, bytes: 16, description: Second level category.}
+      - {name: brand,        type: VARCHAR, bytes: 14, description: Brand name.}
+      - {name: unit_cost,    type: DECIMAL, bytes: 8,  description: Standard cost per unit in USD.}
+      - {name: list_price,   type: DECIMAL, bytes: 8,  description: List price per unit in USD.}
+
+  dim_store:
+    description: One row per physical store or online storefront.
+    grain: [store_id]
+    row_count: 176
+    days_of_history: null
+    time_column: null
+    columns:
+      - {name: store_id,   type: BIGINT,  bytes: 8,  description: Surrogate key, unique.}
+      - {name: store_name, type: VARCHAR, bytes: 20, description: Display name.}
+      - {name: region,     type: VARCHAR, bytes: 10, description: "Sales region: AMER, EMEA, APAC."}
+      - {name: country,    type: VARCHAR, bytes: 12, description: ISO country name.}
+      - {name: channel,    type: VARCHAR, bytes: 10, description: "retail, online or partner."}
+
+  dim_date:
+    description: Calendar spine, one row per day.
+    grain: [date_day]
+    row_count: 3653
+    days_of_history: null
+    time_column: null
+    columns:
+      - {name: date_day,     type: DATE,    bytes: 4, description: The day. Unique.}
+      - {name: year,         type: INTEGER, bytes: 4, description: Calendar year.}
+      - {name: quarter,      type: INTEGER, bytes: 4, description: Calendar quarter 1 to 4.}
+      - {name: month,        type: INTEGER, bytes: 4, description: Calendar month 1 to 12.}
+      - {name: day_of_week,  type: INTEGER, bytes: 4, description: 0 is Monday.}
+      - {name: is_weekend,   type: BOOLEAN, bytes: 1, description: True on Saturday and Sunday.}
+
+  dim_employee:
+    description: One row per employee. Restricted table.
+    grain: [employee_id]
+    row_count: 4200
+    days_of_history: null
+    time_column: null
+    columns:
+      - {name: employee_id,   type: BIGINT,  bytes: 8,  description: Surrogate key, unique.}
+      - {name: employee_name, type: VARCHAR, bytes: 24, description: Display name., pii: true}
+      - {name: store_id,      type: BIGINT,  bytes: 8,  description: Store the employee is assigned to.}
+      - {name: role_title,    type: VARCHAR, bytes: 18, description: Job title.}
+      - {name: salary_usd,    type: DECIMAL, bytes: 8,  description: Annual base salary., pii: true}
+      - {name: ssn_last4,     type: VARCHAR, bytes: 4,  description: Last four digits of national ID., pii: true}
+      - {name: hire_date,     type: DATE,    bytes: 4,  description: Date of hire.}
+
+  fct_orders:
+    description: One row per customer order header.
+    grain: [order_id]
+    row_count: 48200000
+    days_of_history: 1095
+    time_column: order_ts
+    partition_column: order_date
+    columns:
+      - {name: order_id,        type: BIGINT,    bytes: 8,  description: Surrogate key, unique.}
+      - {name: order_ts,        type: TIMESTAMP, bytes: 8,  description: Order placement timestamp in UTC.}
+      - {name: order_date,      type: DATE,      bytes: 4,  description: Partition column, the UTC date of order_ts.}
+      - {name: customer_id,     type: BIGINT,    bytes: 8,  description: Foreign key to dim_customer.}
+      - {name: store_id,        type: BIGINT,    bytes: 8,  description: Foreign key to dim_store.}
+      - {name: channel,         type: VARCHAR,   bytes: 10, description: "retail, online or partner."}
+      - {name: status,          type: VARCHAR,   bytes: 10, description: "completed, shipped, pending, cancelled or returned."}
+      - {name: currency,        type: VARCHAR,   bytes: 3,  description: ISO currency code of the amounts on this row.}
+      - {name: gross_amount,    type: DECIMAL,   bytes: 8,  description: Order value before discount and tax, in currency.}
+      - {name: discount_amount, type: DECIMAL,   bytes: 8,  description: Discount applied to the whole order.}
+      - {name: tax_amount,      type: DECIMAL,   bytes: 8,  description: Tax charged on the order.}
+      - {name: is_test,         type: BOOLEAN,   bytes: 1,  description: True for synthetic load-test orders. Excluded from every certified metric.}
+
+  fct_order_items:
+    description: One row per line on an order. Many lines per order.
+    grain: [order_item_id]
+    row_count: 156400000
+    days_of_history: 1095
+    time_column: null
+    partition_column: null
+    columns:
+      - {name: order_item_id,   type: BIGINT,  bytes: 8, description: Surrogate key, unique.}
+      - {name: order_id,        type: BIGINT,  bytes: 8, description: Foreign key to fct_orders.}
+      - {name: product_id,      type: BIGINT,  bytes: 8, description: Foreign key to dim_product.}
+      - {name: quantity,        type: INTEGER, bytes: 4, description: Units on this line.}
+      - {name: unit_price,      type: DECIMAL, bytes: 8, description: Price per unit charged on this line.}
+      - {name: line_amount,     type: DECIMAL, bytes: 8, description: quantity multiplied by unit_price.}
+      - {name: line_discount,   type: DECIMAL, bytes: 8, description: Discount allocated to this line.}
+
+  fct_payments:
+    description: One row per payment attempt against an order. An order can be paid in instalments, so several rows per order.
+    grain: [payment_id]
+    row_count: 61300000
+    days_of_history: 1095
+    time_column: payment_ts
+    partition_column: payment_date
+    columns:
+      - {name: payment_id,     type: BIGINT,    bytes: 8,  description: Surrogate key, unique.}
+      - {name: order_id,       type: BIGINT,    bytes: 8,  description: Foreign key to fct_orders.}
+      - {name: payment_ts,     type: TIMESTAMP, bytes: 8,  description: Payment timestamp in UTC.}
+      - {name: payment_date,   type: DATE,      bytes: 4,  description: Partition column.}
+      - {name: method,         type: VARCHAR,   bytes: 10, description: "card, wallet, transfer or gift_card."}
+      - {name: amount,         type: DECIMAL,   bytes: 8,  description: Amount captured by this payment.}
+      - {name: payment_status, type: VARCHAR,   bytes: 10, description: "captured, failed or refunded."}
+
+  fct_shipments:
+    description: One row per parcel shipped for an order. An order can ship in several parcels.
+    grain: [shipment_id]
+    row_count: 52700000
+    days_of_history: 1095
+    time_column: shipped_ts
+    partition_column: shipped_date
+    columns:
+      - {name: shipment_id,  type: BIGINT,    bytes: 8,  description: Surrogate key, unique.}
+      - {name: order_id,     type: BIGINT,    bytes: 8,  description: Foreign key to fct_orders.}
+      - {name: shipped_ts,   type: TIMESTAMP, bytes: 8,  description: Dispatch timestamp in UTC.}
+      - {name: shipped_date, type: DATE,      bytes: 4,  description: Partition column.}
+      - {name: carrier,      type: VARCHAR,   bytes: 10, description: Carrier name.}
+      - {name: ship_cost,    type: DECIMAL,   bytes: 8,  description: Cost charged by the carrier.}
+
+  fct_web_events:
+    description: Clickstream events. The largest table in the warehouse. Always requires a time predicate.
+    grain: [event_id]
+    row_count: 1242000000
+    days_of_history: 730
+    time_column: event_ts
+    partition_column: event_date
+    columns:
+      - {name: event_id,    type: BIGINT,    bytes: 8,  description: Surrogate key, unique.}
+      - {name: event_ts,    type: TIMESTAMP, bytes: 8,  description: Event timestamp in UTC.}
+      - {name: event_date,  type: DATE,      bytes: 4,  description: Partition column.}
+      - {name: session_id,  type: VARCHAR,   bytes: 20, description: Browser session identifier.}
+      - {name: customer_id, type: BIGINT,    bytes: 8,  description: Foreign key to dim_customer, null for anonymous traffic.}
+      - {name: event_type,  type: VARCHAR,   bytes: 12, description: "page_view, add_to_cart, checkout_start or purchase."}
+      - {name: page_path,   type: VARCHAR,   bytes: 24, description: Path of the page the event fired on.}
+      - {name: ip_address,  type: VARCHAR,   bytes: 15, description: Client IP address., pii: true}
+
+# Declared join paths. cardinality is written from left to right:
+#   many_to_one  left has many rows per right row  (safe, no fan-out)
+#   one_to_many  right has many rows per left row  (FAN-OUT: joining right
+#                multiplies every row already accumulated on the left)
+#   one_to_one   both sides unique on the key
+# An equality join the guardrail cannot match to an entry here is reported as an
+# undeclared join path rather than silently assumed safe.
+joins:
+  - {left: fct_orders,      left_on: customer_id, right: dim_customer,     right_on: customer_id, cardinality: many_to_one}
+  - {left: fct_orders,      left_on: store_id,    right: dim_store,        right_on: store_id,    cardinality: many_to_one}
+  - {left: fct_orders,      left_on: order_date,  right: dim_date,         right_on: date_day,    cardinality: many_to_one}
+  - {left: fct_orders,      left_on: order_id,    right: fct_order_items,  right_on: order_id,    cardinality: one_to_many}
+  - {left: fct_orders,      left_on: order_id,    right: fct_payments,     right_on: order_id,    cardinality: one_to_many}
+  - {left: fct_orders,      left_on: order_id,    right: fct_shipments,    right_on: order_id,    cardinality: one_to_many}
+  - {left: fct_order_items, left_on: product_id,  right: dim_product,      right_on: product_id,  cardinality: many_to_one}
+  - {left: fct_web_events,  left_on: customer_id, right: dim_customer,     right_on: customer_id, cardinality: many_to_one}
+  - {left: fct_web_events,  left_on: event_date,  right: dim_date,         right_on: date_day,    cardinality: many_to_one}
+  - {left: dim_employee,    left_on: store_id,    right: dim_store,        right_on: store_id,    cardinality: many_to_one}
+
+# Certified metrics. Each one names the expression finance signed off on, the
+# grain it is defined at, and the filters that must be present for the number to
+# be the certified number. required_filters are expressed as an exclusion set so
+# the checker can accept any predicate that provably excludes those values,
+# including allow-list forms such as status IN ('completed','shipped').
+metrics:
+
+  net_revenue:
+    label: Net revenue
+    description: Order value after discount, excluding tax, for orders that were not cancelled or returned.
+    grain: [order_id]
+    base_table: fct_orders
+    expression: "SUM(fct_orders.gross_amount - fct_orders.discount_amount)"
+    required_filters:
+      - {column: fct_orders.status, excludes: [cancelled, returned], sql: "fct_orders.status NOT IN ('cancelled', 'returned')"}
+      - {column: fct_orders.is_test, excludes: [true], sql: "fct_orders.is_test = FALSE"}
+    synonyms: [net revenue, revenue, net sales, sales]
+
+  gross_revenue:
+    label: Gross revenue
+    description: Order value before discount, excluding cancelled and returned orders.
+    grain: [order_id]
+    base_table: fct_orders
+    expression: "SUM(fct_orders.gross_amount)"
+    required_filters:
+      - {column: fct_orders.status, excludes: [cancelled, returned], sql: "fct_orders.status NOT IN ('cancelled', 'returned')"}
+      - {column: fct_orders.is_test, excludes: [true], sql: "fct_orders.is_test = FALSE"}
+    synonyms: [gross revenue, gross sales, top line]
+
+  order_count:
+    label: Order count
+    description: Number of distinct non cancelled, non returned, non test orders.
+    grain: [order_id]
+    base_table: fct_orders
+    expression: "COUNT(DISTINCT fct_orders.order_id)"
+    required_filters:
+      - {column: fct_orders.status, excludes: [cancelled, returned], sql: "fct_orders.status NOT IN ('cancelled', 'returned')"}
+      - {column: fct_orders.is_test, excludes: [true], sql: "fct_orders.is_test = FALSE"}
+    synonyms: [order count, number of orders, how many orders, orders placed]
+
+  units_sold:
+    label: Units sold
+    description: Sum of line quantities on orders that were not cancelled or returned.
+    grain: [order_item_id]
+    base_table: fct_order_items
+    expression: "SUM(fct_order_items.quantity)"
+    required_filters:
+      - {column: fct_orders.status, excludes: [cancelled, returned], sql: "fct_orders.status NOT IN ('cancelled', 'returned')"}
+      - {column: fct_orders.is_test, excludes: [true], sql: "fct_orders.is_test = FALSE"}
+    synonyms: [units sold, quantity sold, units shipped, item volume]
+
+  active_customers:
+    label: Active customers
+    description: Distinct customers with at least one non cancelled, non returned order in the window.
+    grain: [customer_id]
+    base_table: fct_orders
+    expression: "COUNT(DISTINCT fct_orders.customer_id)"
+    required_filters:
+      - {column: fct_orders.status, excludes: [cancelled, returned], sql: "fct_orders.status NOT IN ('cancelled', 'returned')"}
+      - {column: fct_orders.is_test, excludes: [true], sql: "fct_orders.is_test = FALSE"}
+    synonyms: [active customers, buying customers, distinct customers, unique customers]
+
+  captured_payments:
+    label: Captured payments
+    description: Sum of payment amounts that were successfully captured.
+    grain: [payment_id]
+    base_table: fct_payments
+    expression: "SUM(fct_payments.amount)"
+    required_filters:
+      - {column: fct_payments.payment_status, excludes: [failed, refunded], sql: "fct_payments.payment_status = 'captured'"}
+    synonyms: [captured payments, payments collected, cash collected]
+
+  shipping_cost:
+    label: Shipping cost
+    description: Carrier cost across shipped parcels.
+    grain: [shipment_id]
+    base_table: fct_shipments
+    expression: "SUM(fct_shipments.ship_cost)"
+    required_filters: []
+    synonyms: [shipping cost, carrier cost, freight cost]

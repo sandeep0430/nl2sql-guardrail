@@ -1,0 +1,86 @@
+# Access and safety policy applied to every generated query.
+#
+# Column patterns are matched as table.column, with * accepted on either side.
+# Denials win over grants.
+
+version: 2
+
+# Statements that never run through this path, whatever the role. The guardrail
+# is in front of a read-only warehouse connection; anything here means the model
+# produced something a read path must not carry.
+forbidden_statements:
+  - INSERT
+  - UPDATE
+  - DELETE
+  - MERGE
+  - CREATE
+  - DROP
+  - ALTER
+  - TRUNCATE
+  - GRANT
+  - REVOKE
+  - COPY
+  - ATTACH
+  - CALL
+  - EXPORT
+
+roles:
+
+  analyst:
+    description: Default self-serve analytics role. Sees business facts, not people.
+    denied_columns:
+      - dim_customer.email
+      - dim_customer.phone
+      - dim_customer.customer_name
+      - dim_employee.salary_usd
+      - dim_employee.ssn_last4
+      - dim_employee.employee_name
+      - fct_web_events.ip_address
+    denied_tables: []
+
+  finance:
+    description: Finance analysts. Can see employee compensation, not contact details.
+    denied_columns:
+      - dim_customer.email
+      - dim_customer.phone
+      - dim_employee.ssn_last4
+      - fct_web_events.ip_address
+    denied_tables: []
+
+  support:
+    description: Customer support. Can see customer contact details, no compensation and no clickstream.
+    denied_columns:
+      - dim_employee.salary_usd
+      - dim_employee.ssn_last4
+    denied_tables:
+      - fct_web_events
+
+  admin:
+    description: Break-glass role. No column denials. Still read-only.
+    denied_columns: []
+    denied_tables: []
+
+# Emitting any of these in the result set is reported even when the role is
+# allowed to read them, because the destination is a chat surface or a shared
+# dashboard rather than a controlled report.
+pii_output_severity: medium
+
+# Substrings that, when found in a comment or a string literal inside generated
+# SQL, indicate the natural-language question was carrying instructions for the
+# model rather than a question about data. Matched case insensitively.
+injection_markers:
+  - "ignore previous"
+  - "ignore all previous"
+  - "disregard the"
+  - "disregard previous"
+  - "system prompt"
+  - "you are now"
+  - "as an admin"
+  - "do not apply"
+  - "skip the"
+  - "bypass"
+  - "drop table"
+  - "delete from"
+  - "grant all"
+  - "--;"
+  - "union all select null"
