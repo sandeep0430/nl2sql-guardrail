@@ -1,0 +1,45 @@
+# docker compose run --rm guard ask "What was net revenue by customer segment in 2024?" --metric net_revenue
+#
+# The seed service builds the local DuckDB sample into a named volume; every
+# other invocation reuses it. Nothing here needs a network, a cloud account or
+# a model API key.
+services:
+  seed:
+    build: .
+    image: nl2sql-guardrail:local
+    command: ["seed"]
+    environment:
+      NL2SQL_GUARD_DB_PATH: /app/warehouse/warehouse.duckdb
+      NL2SQL_GUARD_SEED_ORDERS: "40000"
+    volumes:
+      - warehouse:/app/warehouse
+
+  guard:
+    build: .
+    image: nl2sql-guardrail:local
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    environment:
+      NL2SQL_GUARD_DB_PATH: /app/warehouse/warehouse.duckdb
+      NL2SQL_GUARD_ROLE: analyst
+      NL2SQL_GUARD_LOG_FORMAT: json
+    volumes:
+      - warehouse:/app/warehouse
+    command: ["ask", "What was net revenue by customer segment in 2024?", "--metric", "net_revenue"]
+
+  evaluate:
+    build: .
+    image: nl2sql-guardrail:local
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    environment:
+      NL2SQL_GUARD_DB_PATH: /app/warehouse/warehouse.duckdb
+      NL2SQL_GUARD_EVAL_PATH: /app/warehouse/evaluation.json
+    volumes:
+      - warehouse:/app/warehouse
+    command: ["evaluate"]
+
+volumes:
+  warehouse:

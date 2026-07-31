@@ -299,9 +299,11 @@ def cmd_ask(args: argparse.Namespace, config: Config, catalog: Catalog, console:
         return _ask_exit_code(answer)
 
     console.print(f"[bold]question[/bold]  {answer.question}")
-    console.print(
-        f"[dim]generator: {answer.generator} (offline template writer, no model API is called)[/dim]\n"
-    )
+    origin = {
+        "stub": "offline template and retrieval writer",
+        "fixture": "recorded generation replayed from the benchmark corpus",
+    }.get(answer.generator, "offline provider")
+    console.print(f"[dim]generator: {answer.generator} ({origin}, no model API is called)[/dim]\n")
 
     if answer.outcome == CLARIFIED and answer.clarification is not None:
         clar = answer.clarification
