@@ -77,7 +77,7 @@ flowchart TB
 
   subgraph GUARD["nl2sql-guard"]
     CL{"clarify<br/>ambiguous term, rival metrics,<br/>unanchored window"}
-    GEN["generator interface<br/>stub | fixture | http"]
+    GEN["generator interface<br/>stub, fixture or http"]
     AN["analysis.py<br/>sqlglot AST to scopes, sources,<br/>join edges, aggregates"]
     CH["six check families"]
     RP{"repair<br/>does the contract<br/>determine the fix?"}
@@ -99,7 +99,7 @@ flowchart TB
   end
 
   CH --> C1 & C2 & C3 & C4 & C5 & C6
-  C1 & C2 & C3 & C4 & C5 & C6 --> V{"verdict<br/>allow | review | block"}
+  C1 & C2 & C3 & C4 & C5 & C6 --> V{"verdict<br/>allow, review or block"}
 
   V -->|allow| RUN
   V -->|"block or review"| RP
