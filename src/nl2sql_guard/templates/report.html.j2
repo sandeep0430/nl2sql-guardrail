@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ title }}</title>
+<style>
+  :root {
+    --accent: #2b5d7d;
+    --ink: #1b2129;
+    --muted: #63707e;
+    --line: #e2e7ec;
+    --panel: #f7f9fb;
+    --block: #b3261e;
+    --review: #a5670a;
+    --allow: #3f7d58;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 40px 56px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--ink); background: #ffffff; font-size: 14px; line-height: 1.5;
+  }
+  header { border-bottom: 3px solid var(--accent); padding-bottom: 14px; margin-bottom: 24px; }
+  h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -0.2px; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  .tiles { display: flex; gap: 12px; flex-wrap: wrap; margin: 0 0 26px; }
+  .tile { flex: 1 1 150px; border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; background: var(--panel); }
+  .tile .v { font-size: 21px; font-weight: 600; color: var(--accent); }
+  .tile .k { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  h2 { font-size: 15px; margin: 30px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .case { border: 1px solid var(--line); border-radius: 6px; margin-bottom: 20px; overflow: hidden; }
+  .case > .head { padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .q { font-weight: 600; flex: 1 1 320px; }
+  .badge { font-size: 11px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; padding: 3px 9px; border-radius: 3px; color: #fff; }
+  .badge.block { background: var(--block); }
+  .badge.review { background: var(--review); }
+  .badge.allow { background: var(--allow); }
+  .meta { color: var(--muted); font-size: 12px; }
+  .body { padding: 14px 16px; }
+  .finding { border-left: 3px solid var(--block); padding: 8px 0 8px 12px; margin: 0 0 12px; }
+  .finding.medium, .finding.low { border-left-color: var(--review); }
+  .finding .rule { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--muted); }
+  .finding .t { font-weight: 600; }
+  .finding .m { margin-top: 3px; }
+  .ev { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .cols { display: flex; gap: 16px; flex-wrap: wrap; }
+  .col { flex: 1 1 380px; min-width: 300px; }
+  .col h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
+  pre { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 10px 12px; overflow-x: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.45; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.4px; }
+  td.num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .delta { color: var(--block); font-weight: 600; }
+  .ok { color: var(--allow); font-weight: 600; }
+  footer { margin-top: 34px; color: var(--muted); font-size: 11.5px; border-top: 1px solid var(--line); padding-top: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ title }}</h1>
+  <div class="sub">contract {{ catalog_name }} v{{ catalog_version }} &middot; role {{ role }} &middot; run {{ run_id }} &middot; generated {{ generated_at }}</div>
+</header>
+
+{% if tiles %}
+<div class="tiles">
+  {% for tile in tiles %}
+  <div class="tile"><div class="v">{{ tile.value }}</div><div class="k">{{ tile.label }}</div></div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<h2>Validated generations</h2>
+{% for case in cases %}
+<div class="case">
+  <div class="head">
+    <div class="q">{{ case.question }}</div>
+    <span class="badge {{ case.decision }}">{{ case.decision }}</span>
+    <span class="meta">confidence {{ '%.2f'|format(case.confidence) }} &middot; {{ case.elapsed_ms }} ms &middot; est. {{ case.estimated_gb }} GB scanned</span>
+  </div>
+  <div class="body">
+    {% for f in case.findings %}
+    <div class="finding {{ f.severity }}">
+      <div class="rule">{{ f.rule }} &middot; {{ f.severity }} &middot; {{ f.defect_class }}{% if f.scope != 'main' %} &middot; scope {{ f.scope }}{% endif %}</div>
+      <div class="t">{{ f.title }}</div>
+      <div class="m">{{ f.message }}</div>
+      {% if f.evidence_line %}<div class="ev">{{ f.evidence_line }}</div>{% endif %}
+    </div>
+    {% endfor %}
+
+    <div class="cols">
+      <div class="col">
+        <h4>Generated SQL</h4>
+        <pre>{{ case.sql }}</pre>
+      </div>
+      {% if case.repaired_sql %}
+      <div class="col">
+        <h4>Repaired SQL {% if case.repair_actions %}({{ case.repair_actions|join(', ') }}){% endif %}</h4>
+        <pre>{{ case.repaired_sql }}</pre>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if case.values %}
+    <table>
+      <thead><tr><th>Query</th><th>Rows</th><th>{{ case.value_label }}</th><th>Difference against the reference</th></tr></thead>
+      <tbody>
+      {% for row in case.values %}
+        <tr>
+          <td>{{ row.label }}</td>
+          <td class="num">{{ row.rows }}</td>
+          <td class="num">{{ row.total }}</td>
+          <td class="num {{ 'delta' if row.wrong else 'ok' }}">{{ row.delta }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+
+<footer>
+  {{ footer }}
+</footer>
+</body>
+</html>
