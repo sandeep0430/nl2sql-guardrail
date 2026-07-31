@@ -22,9 +22,8 @@ from sqlglot import exp
 
 from .catalog import Catalog
 
-# Aggregates whose value changes when rows are duplicated. MIN and MAX are
-# idempotent under duplication, so a fan-out cannot corrupt them.
-DUPLICATION_SENSITIVE = (exp.Sum, exp.Avg, exp.Count, exp.Stddev, exp.Variance)
+# CTE name -> (columns the CTE is unique on, whether it returns a single row).
+CteIndex = dict[str, tuple[frozenset[str], bool]]
 
 
 class ParseFailure(ValueError):
@@ -74,11 +73,22 @@ class Source:
     kind: str  # "table", "cte", "derived", "unknown"
     table: str | None  # physical table name when kind == "table"
     unique_keys: frozenset[str] = frozenset()
+    single_row: bool = False
+    # Aliases whose join fanned the row set out: a one-to-many edge or a
+    # cartesian product multiplies every row accumulated before it.
     multiplied_by: list[str] = field(default_factory=list)
+    # Aliases whose join repeats THIS source's rows. A superset of the above:
+    # a many-to-one join does not fan the row set out, but it does repeat every
+    # row of the one side once per matching row on the many side.
+    duplicated_by: list[str] = field(default_factory=list)
 
     @property
     def multiplied(self) -> bool:
         return bool(self.multiplied_by)
+
+    @property
+    def duplicated(self) -> bool:
+        return bool(self.duplicated_by)
 
     @property
     def label(self) -> str:
@@ -147,6 +157,9 @@ class Scope:
     star_sources: list[str] = field(default_factory=list)
     predicates: list[exp.Expression] = field(default_factory=list)
     where_predicates: list[exp.Expression] = field(default_factory=list)
+    # Every ON condition, outer joins included. A date bound parked in an outer
+    # join's ON clause does not filter the result, but it does bound the scan.
+    join_conditions: list[exp.Expression] = field(default_factory=list)
     outer_join_aliases: set[str] = field(default_factory=set)
     columns: list[ColumnRef] = field(default_factory=list)
 
@@ -239,22 +252,37 @@ def _resolve_column(node: exp.Column, scope: Scope, catalog: Catalog) -> ColumnR
     return ColumnRef(node.sql(), None, name, None, "unknown")
 
 
-def _source_from_node(node: exp.Expression, cte_grains: dict[str, frozenset[str]], catalog: Catalog) -> Source:
+def _source_from_node(node: exp.Expression, cte_grains: CteIndex, catalog: Catalog) -> Source:
     if isinstance(node, exp.Table):
         name = node.name
         alias = (node.alias or name).lower()
         if name.lower() in cte_grains:
-            return Source(alias=alias, kind="cte", table=None, unique_keys=cte_grains[name.lower()])
+            keys, single = cte_grains[name.lower()]
+            return Source(alias=alias, kind="cte", table=None, unique_keys=keys, single_row=single)
         if catalog.has_table(name):
             tbl = catalog.table(name)
             return Source(alias=alias, kind="table", table=tbl.name, unique_keys=frozenset(tbl.grain))
         return Source(alias=alias, kind="unknown", table=None)
     if isinstance(node, exp.Subquery):
         alias = (node.alias or "derived").lower()
-        keys = _select_grain(node.this) if isinstance(node.this, exp.Select) else frozenset()
-        return Source(alias=alias, kind="derived", table=None, unique_keys=keys)
+        inner = node.this if isinstance(node.this, exp.Select) else None
+        keys = _select_grain(inner) if inner is not None else frozenset()
+        return Source(
+            alias=alias,
+            kind="derived",
+            table=None,
+            unique_keys=keys,
+            single_row=_is_single_row(inner) if inner is not None else False,
+        )
     alias = (getattr(node, "alias", None) or type(node).__name__.lower())
     return Source(alias=alias.lower(), kind="unknown", table=None)
+
+
+def _is_single_row(select: exp.Select) -> bool:
+    """A sub-select that aggregates with no GROUP BY returns exactly one row."""
+    if select.args.get("group"):
+        return False
+    return any(isinstance(n, exp.AggFunc) for n in own_nodes(select))
 
 
 def _select_grain(select: exp.Select) -> frozenset[str]:
@@ -315,7 +343,7 @@ def _conjuncts(where: exp.Expression | None) -> list[exp.Expression]:
 # ---------------------------------------------------------------------------
 
 
-def _build_scope(name: str, select: exp.Select, cte_grains: dict[str, frozenset[str]], catalog: Catalog) -> Scope:
+def _build_scope(name: str, select: exp.Select, cte_grains: CteIndex, catalog: Catalog) -> Scope:
     scope = Scope(name=name, select=select)
 
     from_clause = select.args.get("from_")
@@ -333,21 +361,27 @@ def _build_scope(name: str, select: exp.Select, cte_grains: dict[str, frozenset[
         keys = _join_keys(on)
 
         if kind == "CROSS" or (on is None and not join.args.get("using")):
+            # A join to a sub-select that returns exactly one row broadcasts a
+            # scalar. It is written as a cross join and it is not one.
+            cardinality = "many_to_one" if right.single_row else "cartesian"
             edge = JoinEdge(
                 left_alias=next(iter(scope.sources)),
                 right_alias=right.alias,
                 left_table=None,
                 right_table=right.table,
                 keys=[],
-                cardinality="cartesian",
+                cardinality=cardinality,
                 join_type=join_type or "CROSS JOIN",
                 sql=join.sql(),
             )
             scope.joins.append(edge)
-            for src in scope.sources.values():
-                if src.alias != right.alias:
-                    src.multiplied_by.append(right.alias)
-            right.multiplied_by.append("cartesian")
+            if cardinality == "cartesian":
+                for src in scope.sources.values():
+                    if src.alias != right.alias:
+                        src.multiplied_by.append(right.alias)
+                        src.duplicated_by.append(right.alias)
+                right.multiplied_by.append("cartesian")
+                right.duplicated_by.append("cartesian")
             continue
 
         cardinality = "undeclared"
@@ -392,9 +426,16 @@ def _build_scope(name: str, select: exp.Select, cte_grains: dict[str, frozenset[
         )
         scope.joins.append(edge)
         if edge.fans_out:
+            # The row set grows: every alias accumulated so far is repeated.
             for src in scope.sources.values():
                 if src.alias != right.alias:
                     src.multiplied_by.append(right.alias)
+                    src.duplicated_by.append(right.alias)
+        elif cardinality == "many_to_one" and not right.single_row:
+            # The row set does not grow, but the one side is repeated once per
+            # matching row on the many side. Summing a column of the one side
+            # across that join double counts it just as badly.
+            right.duplicated_by.append(left_alias)
 
     # Predicates: WHERE conjuncts plus HAVING.
     scope.where_predicates.extend(_conjuncts(select.args.get("where")))
@@ -413,6 +454,8 @@ def _build_scope(name: str, select: exp.Select, cte_grains: dict[str, frozenset[
             alias = (getattr(target, "alias", "") or getattr(target, "name", "")).lower()
             if alias:
                 scope.outer_join_aliases.add(alias)
+        if on is not None:
+            scope.join_conditions.extend(_conjuncts(on))
         if on is not None and side not in {"LEFT", "RIGHT", "FULL"}:
             scope.predicates.extend(_conjuncts(on))
 
@@ -469,6 +512,22 @@ def _build_scope(name: str, select: exp.Select, cte_grains: dict[str, frozenset[
                     if isinstance(inner, exp.Column):
                         scope.group_keys.append(_resolve_column(inner, scope, catalog))
 
+    # Anti-join: an outer join whose matched rows are then thrown away by an
+    # IS NULL test keeps at most one row per left row, so it cannot fan out.
+    anti: set[str] = set()
+    for pred in scope.where_predicates:
+        if isinstance(pred, exp.Is) and isinstance(pred.expression, exp.Null):
+            column = pred.this
+            if isinstance(column, exp.Column) and (column.table or "").lower() in scope.outer_join_aliases:
+                anti.add((column.table or "").lower())
+    for alias in anti:
+        for edge in scope.joins:
+            if edge.right_alias == alias:
+                edge.cardinality = "anti_join"
+        for src in scope.sources.values():
+            src.multiplied_by = [a for a in src.multiplied_by if a != alias]
+            src.duplicated_by = [a for a in src.duplicated_by if a != alias]
+
     scope.star_sources = sorted(set(scope.star_sources))
     return scope
 
@@ -479,7 +538,7 @@ def analyse(sql: str, catalog: Catalog, dialect: str = "duckdb") -> Analysis:
     kinds = [type(s).__name__.upper() for s in statements]
 
     scopes: list[Scope] = []
-    cte_grains: dict[str, frozenset[str]] = {}
+    cte_grains: CteIndex = {}
 
     for statement in statements:
         with_clause = statement.args.get("with_") if isinstance(statement, exp.Select) else None
@@ -487,7 +546,7 @@ def analyse(sql: str, catalog: Catalog, dialect: str = "duckdb") -> Analysis:
             for cte in with_clause.expressions:
                 body = cte.this
                 if isinstance(body, exp.Select):
-                    cte_grains[cte.alias.lower()] = _select_grain(body)
+                    cte_grains[cte.alias.lower()] = (_select_grain(body), _is_single_row(body))
                     scopes.append(_build_scope(f"cte:{cte.alias}", body, dict(cte_grains), catalog))
         if isinstance(statement, exp.Select):
             # Derived tables in the FROM of the main select are their own scopes.

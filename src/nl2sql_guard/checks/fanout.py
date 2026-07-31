@@ -41,94 +41,107 @@ def check_fanout(ctx: CheckContext) -> list[Finding]:
 def _check_scope(ctx: CheckContext, scope: Scope) -> list[Finding]:
     findings: list[Finding] = []
     fanout_edges = [e for e in scope.joins if e.cardinality == "one_to_many"]
-    if not fanout_edges and not any(e.cardinality == "undeclared" for e in scope.joins):
-        return findings
-
+    undeclared = [e for e in scope.joins if e.cardinality == "undeclared"]
+    duplicated = {a for a, src in scope.sources.items() if src.duplicated}
+    finest = {a for a in scope.sources if a not in duplicated}
     edge_by_right = {e.right_alias: e for e in fanout_edges}
 
-    # 1. Aggregates over a duplicated column.
-    for agg in scope.aggregates:
-        if agg.func in SAFE_UNDER_DUPLICATION or agg.distinct:
-            continue
-        if agg.func not in SENSITIVE:
-            continue
-
-        if agg.star and not agg.columns:
-            multiplied = [a for a, s in scope.sources.items() if s.multiplied]
-            if multiplied:
-                edge = edge_by_right.get(scope.sources[multiplied[0]].multiplied_by[0])
-                many_table = edge.right_table if edge else "the joined table"
-                findings.append(
-                    Finding(
-                        rule="GRN002",
-                        defect_class="grain_mismatch",
-                        severity="high",
-                        title="COUNT(*) counts the wrong grain",
-                        scope=scope.name,
-                        message=(
-                            f"{agg.sql} runs after a one-to-many join to {many_table}, so it counts "
-                            f"{many_table} rows, not {scope.sources[multiplied[0]].table or multiplied[0]} rows. "
-                            f"Use COUNT(DISTINCT {multiplied[0]}.{_key_of(scope, multiplied[0])}) to count "
-                            "the intended grain."
-                        ),
-                        evidence={
-                            "aggregate": agg.sql,
-                            "fanout_join": edge.sql if edge else None,
-                            "multiplied_aliases": multiplied,
-                        },
-                        repair="count_distinct",
-                    )
+    # 1. COUNT(*) after a genuine fan-out counts the many side's rows.
+    if fanout_edges:
+        for agg in scope.aggregates:
+            if agg.func != "COUNT" or not agg.star or agg.columns or agg.distinct:
+                continue
+            multiplied = [a for a, src in scope.sources.items() if src.multiplied]
+            if not multiplied:
+                continue
+            edge = edge_by_right.get(scope.sources[multiplied[0]].multiplied_by[0])
+            many_table = edge.right_table if edge else "the joined table"
+            findings.append(
+                Finding(
+                    rule="GRN002",
+                    defect_class="grain_mismatch",
+                    severity="high",
+                    title="COUNT(*) counts the wrong grain",
+                    scope=scope.name,
+                    message=(
+                        f"{agg.sql} runs after a one-to-many join to {many_table}, so it counts "
+                        f"{many_table} rows, not {scope.sources[multiplied[0]].table or multiplied[0]} rows. "
+                        f"Use COUNT(DISTINCT {multiplied[0]}.{_key_of(scope, multiplied[0])}) to count "
+                        "the intended grain."
+                    ),
+                    evidence={
+                        "aggregate": agg.sql,
+                        "fanout_join": edge.sql if edge else None,
+                        "multiplied_aliases": multiplied,
+                    },
+                    repair="count_distinct",
                 )
-            continue
-
-        for ref in agg.columns:
-            alias = _alias_for(scope, ref)
-            if alias is None:
-                continue
-            source = scope.sources[alias]
-            if not source.multiplied:
-                continue
-            causes = [edge_by_right[a] for a in source.multiplied_by if a in edge_by_right]
-            if not causes:
-                continue
-            cause_text = ", ".join(
-                f"{c.right_table or c.right_alias} on {_key_text(c)} (declared one-to-many)" for c in causes
             )
-            severity = "critical" if len(causes) > 1 else "high"
-            many_side_cols = _columns_from(scope, [c.right_alias for c in causes])
+
+    # 2. An aggregate whose every column belongs to a duplicated source, while
+    # some finer source exists in the same scope, is counting repeats.
+    if duplicated and finest:
+        for agg in scope.aggregates:
+            if agg.func in SAFE_UNDER_DUPLICATION or agg.distinct or agg.star:
+                continue
+            if agg.func not in SENSITIVE or not agg.columns:
+                continue
+            aliases = [_alias_for(scope, ref) for ref in agg.columns]
+            if any(a is None for a in aliases):
+                continue
+            if not set(aliases).issubset(duplicated):
+                # The aggregate also reads the finest grain, so the expression
+                # is evaluated per row of that grain and the repeat is intended.
+                continue
+            alias = aliases[0]
+            source = scope.sources[alias]
+            causes = [scope.sources[c] for c in dict.fromkeys(source.duplicated_by) if c in scope.sources]
+            fanout_causes = [edge_by_right[c.alias] for c in causes if c.alias in edge_by_right]
+            cause_edges = fanout_causes or [
+                e for e in scope.joins if e.right_alias == alias and e.cardinality == "many_to_one"
+            ]
+            cause_text = ", ".join(
+                f"{e.right_table or e.right_alias} on {_key_text(e)}" for e in cause_edges
+            ) or ", ".join(c.table or c.alias for c in causes)
+            severity = "critical" if len(fanout_causes) > 1 else "high"
+            many_side_cols = _columns_from(scope, [e.right_alias for e in fanout_causes])
             findings.append(
                 Finding(
                     rule="GRN001",
                     defect_class="fanout_double_count",
                     severity=severity,
-                    title="Aggregate over rows duplicated by a one-to-many join",
+                    title="Aggregate over rows duplicated by a join",
                     scope=scope.name,
                     message=(
-                        f"{agg.sql} aggregates {source.table or alias}.{ref.column}, but the join to "
-                        f"{cause_text} repeats every {source.table or alias} row once per matching row on the "
-                        f"many side. The aggregate counts each {source.table or alias} value more than once. "
+                        f"{agg.sql} aggregates only columns of {source.table or alias}, and the join to "
+                        f"{cause_text} repeats every {source.table or alias} row. Each value is counted once "
+                        "per row on the finer side. "
                         + (
                             "Two independent one-to-many joins multiply together, so the inflation is the "
-                            "product of both fan-outs. "
-                            if len(causes) > 1
+                            "product of both. "
+                            if len(fanout_causes) > 1
                             else ""
                         )
-                        + "Pre-aggregate the many side to one row per join key before joining."
+                        + (
+                            "Pre-aggregate the many side to one row per join key before joining."
+                            if fanout_causes
+                            else "Aggregate at the grain the column is defined at, in a separate scope."
+                        )
                     ),
                     evidence={
                         "aggregate": agg.sql,
-                        "aggregated_column": f"{source.table or alias}.{ref.column}",
-                        "fanout_joins": [c.sql for c in causes],
-                        "many_side_aliases": [c.right_alias for c in causes],
-                        "many_side_tables": [c.right_table for c in causes],
+                        "aggregated_table": source.table or alias,
+                        "duplicating_joins": [e.sql for e in cause_edges],
+                        "many_side_aliases": [e.right_alias for e in fanout_causes],
+                        "many_side_tables": [e.right_table for e in fanout_causes],
                         "many_side_columns_used": many_side_cols,
+                        "fanout_edge": bool(fanout_causes),
                     },
-                    repair="preaggregate" if many_side_cols else "drop_fanout_join",
+                    repair=("preaggregate" if many_side_cols else "drop_fanout_join") if fanout_causes else None,
                 )
             )
-            break  # one finding per aggregate is enough
 
-    # 2. A many-side table joined but never used: pure fan-out, no benefit.
+    # 3. A many-side table joined but never used: pure fan-out, no benefit.
     for edge in fanout_edges:
         used = _columns_from(scope, [edge.right_alias])
         if not used and any(s.multiplied for s in scope.sources.values()):
@@ -149,10 +162,8 @@ def _check_scope(ctx: CheckContext, scope: Scope) -> list[Finding]:
                 )
             )
 
-    # 3. Joins the contract does not declare.
-    for edge in scope.joins:
-        if edge.cardinality != "undeclared":
-            continue
+    # 4. Joins the contract does not declare.
+    for edge in undeclared:
         findings.append(
             Finding(
                 rule="GRN003",
