@@ -141,9 +141,12 @@ def test_committed_calibration_file_is_fitted(config):
 def test_snowflake_transpilation_produces_valid_snowflake_sql():
     result = transpile(CERTIFIED, "snowflake")
     assert result.ok, result.error
-    assert "DATE_TRUNC" not in result.sql or True
+    # Re-parsed in the target dialect and printed again. If the output were not
+    # valid Snowflake this raises, and if the printer disagreed with the parser
+    # the round trip would not be stable.
     reparsed = sqlglot.parse_one(result.sql, read="snowflake")
     assert reparsed.sql(dialect="snowflake") == result.sql
+    assert "fct_orders" in result.sql
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -163,3 +166,17 @@ def test_transpiling_broken_sql_reports_the_error():
     result = transpile("SELECT FROM ((", "snowflake")
     assert not result.ok
     assert result.error
+
+
+def test_every_corpus_reference_transpiles_to_every_target(config):
+    """The whole benchmark, not one statement, against every dialect target."""
+    from nl2sql_guard.corpus import load_corpus
+
+    checked = 0
+    for item in load_corpus(config.corpus_file):
+        for target in TARGETS:
+            result = transpile(item.reference_sql, target)
+            assert result.ok, f"{item.id} -> {target}: {result.error}"
+            sqlglot.parse_one(result.sql, read=target)
+            checked += 1
+    assert checked >= len(TARGETS) * 80

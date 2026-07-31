@@ -1,0 +1,120 @@
+$ nl2sql-guard ask What was revenue last quarter?
+question  What was revenue last quarter?
+generator: stub (offline template and retrieval writer, no model API is called)
+
+CLARIFICATION NEEDED  CLR003
+
+'last quarter' relative to which date? Give the window as dates, for example 2024-07-01 to 2024-10-01.
+
+A relative window depends on today's date. The warehouse's latest loaded day and the asker's today are 
+frequently not the same, and the difference is a whole reporting period.
+
+0.1 ms, no SQL was generated
+
+$ nl2sql-guard ask Compare net revenue in 2023 against 2024. --metric net_revenue --generator fixture
+question  Compare net revenue in 2023 against 2024.
+generator: fixture (recorded generation replayed from the benchmark corpus, no model API is called)
+
+--- generated SQL ---
+WITH yearly AS (
+  SELECT EXTRACT(YEAR FROM o.order_date) AS order_year,
+         SUM(o.gross_amount - o.discount_amount) AS net_revenue
+  FROM fct_orders o
+  JOIN fct_order_items i ON i.order_id = o.order_id
+  WHERE o.order_date >= DATE '2023-01-01'
+    AND o.order_date < DATE '2025-01-01'
+    AND o.status NOT IN ('cancelled', 'returned')
+    AND o.is_test = FALSE
+  GROUP BY EXTRACT(YEAR FROM o.order_date)
+)
+SELECT order_year, net_revenue
+FROM yearly
+ORDER BY order_year
+
+                  guardrail checks                  
+┏━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━┓
+┃ check       ┃ status ┃ findings ┃ worst severity ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━┩
+│ grounding   │ pass   │        0 │ -              │
+│ policy      │ pass   │        0 │ -              │
+│ fanout      │ fail   │        2 │ high           │
+│ metric      │ pass   │        0 │ -              │
+│ cost        │ pass   │        0 │ -              │
+│ correctness │ pass   │        0 │ -              │
+└─────────────┴────────┴──────────┴────────────────┘
+BLOCK  confidence 0.00  severity high  33.6 ms  est. 1.753 GB scanned
+certified metric: net_revenue
+
+GRN001 HIGH Aggregate over rows duplicated by a join
+  SUM(o.gross_amount - o.discount_amount) aggregates only columns of fct_orders, and the join to 
+fct_order_items on i.order_id = o.order_id repeats every fct_orders row. Each value is counted once per row 
+on the finer side. Pre-aggregate the many side to one row per join key before joining.
+  aggregate=SUM(o.gross_amount - o.discount_amount)  duplicating_joins=JOIN fct_order_items AS i ON 
+i.order_id = o.order_id
+
+GRN002 MEDIUM One-to-many join contributes no columns
+  fct_order_items is joined on i.order_id = o.order_id but no column from it is selected, grouped or 
+filtered. The join only multiplies rows. Replace it with an EXISTS semi-join, or remove it.
+  join=JOIN fct_order_items AS i ON i.order_id = o.order_id
+
+empirical check  Measured against the local sample: 40,000 fct_orders rows became 120,719 rows once 
+fct_order_items was joined, a factor of 3.02. Every aggregate over a column of the first table counts each 
+value that many times.
+
+--- repair applied ---
+  semi_join: replaced the one-to-many join to fct_order_items with an EXISTS semi-join
+
+--- generated.sql
++++ repaired.sql
+@@ -3,13 +3,18 @@
+     EXTRACT(YEAR FROM o.order_date) AS order_year,
+     SUM(o.gross_amount - o.discount_amount) AS net_revenue
+   FROM fct_orders AS o
+-  JOIN fct_order_items AS i
+-    ON i.order_id = o.order_id
+   WHERE
+     o.order_date >= CAST('2023-01-01' AS DATE)
+     AND o.order_date < CAST('2025-01-01' AS DATE)
+     AND NOT o.status IN ('cancelled', 'returned')
+     AND o.is_test = FALSE
++    AND EXISTS(
++      SELECT
++        1
++      FROM fct_order_items AS i_chk
++      WHERE
++        i_chk.order_id = o.order_id
++    )
+   GROUP BY
+     EXTRACT(YEAR FROM o.order_date)
+ )
+declined GRN002: no deterministic fix for grain_mismatch
+
+outcome  REPAIRED  (80.0 ms end to end)
+      result, 2 row(s)       
+┏━━━━━━━━━━━━┳━━━━━━━━━━━━━━┓
+┃ order_year ┃ net_revenue  ┃
+┡━━━━━━━━━━━━╇━━━━━━━━━━━━━━┩
+│ 2023       │ 2,010,206.99 │
+│ 2024       │ 2,115,117.57 │
+└────────────┴──────────────┘
+
+$ nl2sql-guard explain GRN001
+GRN001  Aggregate over rows duplicated by a join
+family fanout, defect class fanout_double_count, repairable
+
+What fired
+  Every column the aggregate reads belongs to a table whose rows were repeated by a join, while a finer 
+grain exists in the same scope.
+
+Why it matters
+  This is the silent one. The query runs, returns a plausible number, and the number is inflated by the 
+average number of rows on the many side. No engine objects.
+
+What to do
+  Pre-aggregate the many side to one row per join key before joining, or replace the join with an EXISTS 
+semi-join if no column from it is used.
+
+$ python -m pytest -q --no-header -p no:cacheprovider
+.................................................................................................... [ 60%]
+................................................................                                     [100%]
+164 passed in 4.90s

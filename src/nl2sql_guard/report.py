@@ -9,7 +9,10 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .catalog import Catalog
+from .checks import CHECK_NAMES
+from .empirical import verify_fanout
 from .execution import Warehouse, compare
+from .findings import max_severity
 from .guard import Guardrail, Verdict
 from .logging_setup import RUN_ID
 from .repair import RepairResult, repair
@@ -75,13 +78,23 @@ def build_case(
             }
             for f in sorted(verdict.findings, key=lambda f: -f.rank)
         ],
+        "checks": _check_panel(verdict),
         "repaired_sql": fix.repaired_sql if fix and fix.changed else None,
         "repair_actions": [a.strategy for a in fix.actions] if fix else [],
+        "repair_declined": fix.declined if fix else [],
+        "diff": fix.diff if fix and fix.changed else "",
+        "fanout_evidence": [],
         # Named value_rows, not values: in Jinja `case.values` resolves to the
         # dict method before the key, so the table silently iterated a builtin.
         "value_rows": [],
         "value_label": value_column or "metric total",
     }
+
+    if verdict.analysis is not None:
+        for finding in verdict.findings:
+            evidence = verify_fanout(finding, verdict.analysis, warehouse)
+            if evidence is not None and evidence.measured:
+                case["fanout_evidence"].append(evidence.sentence)
 
     if warehouse is None or reference_sql is None:
         return case
@@ -122,6 +135,22 @@ def build_case(
     )
     case["value_rows"] = rows
     return case
+
+
+def _check_panel(verdict: Verdict) -> list[dict[str, Any]]:
+    """One row per check family: what ran, what it found, how bad."""
+    grouped: dict[str, list] = {name: [] for name in CHECK_NAMES}
+    for finding in verdict.findings:
+        grouped.setdefault(finding.category, []).append(finding)
+    return [
+        {
+            "name": name,
+            "status": "pass" if not items else "fail",
+            "count": len(items),
+            "severity": max_severity(items) if items else "-",
+        }
+        for name, items in grouped.items()
+    ]
 
 
 def _delta_text(value: float | None, reference: float | None) -> str:

@@ -38,6 +38,19 @@
   .meta { color: var(--muted); font-size: 12px; }
   .body { padding: 14px 16px; }
   .finding { border-left: 3px solid var(--block); padding: 8px 0 8px 12px; margin: 0 0 12px; }
+  table.checks { border-collapse: collapse; margin: 0 0 16px; font-size: 12px; width: 100%; }
+  table.checks th { text-align: left; padding: 5px 10px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; font-size: 10.5px; }
+  table.checks td { padding: 6px 10px; border: 1px solid var(--line); font-weight: 600; }
+  table.checks td.pass { color: var(--allow); }
+  table.checks td.fail { color: var(--block); }
+  .evidence { background: #fdf6e6; border: 1px solid #edd9a3; border-radius: 5px; padding: 9px 12px; margin: 0 0 14px; font-size: 12.5px; }
+  .declined { color: var(--review); font-size: 12.5px; margin: 0 0 10px; }
+  pre.diff { background: #fbfcfd; }
+  pre.diff span { display: block; }
+  pre.diff span.add { background: #e6f4ea; color: #1e6b3a; }
+  pre.diff span.del { background: #fdecea; color: #a02017; }
+  pre.diff span.hunk { color: var(--accent); }
+  pre.diff span.ctx { color: var(--muted); }
   .finding.medium, .finding.low { border-left-color: var(--review); }
   .finding .rule { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--muted); }
   .finding .t { font-weight: 600; }
@@ -80,6 +93,15 @@
     <span class="meta">confidence {{ '%.2f'|format(case.confidence) }} &middot; {{ case.elapsed_ms }} ms &middot; est. {{ case.estimated_gb }} GB scanned</span>
   </div>
   <div class="body">
+    <table class="checks">
+      <thead><tr>{% for c in case.checks %}<th>{{ c.name }}</th>{% endfor %}</tr></thead>
+      <tbody><tr>
+        {% for c in case.checks %}
+        <td class="{{ c.status }}">{{ c.status }}{% if c.count %} ({{ c.count }}, {{ c.severity }}){% endif %}</td>
+        {% endfor %}
+      </tr></tbody>
+    </table>
+
     {% for f in case.findings %}
     <div class="finding {{ f.severity }}">
       <div class="rule">{{ f.rule }} &middot; {{ f.severity }} &middot; {{ f.defect_class }}{% if f.scope != 'main' %} &middot; scope {{ f.scope }}{% endif %}</div>
@@ -101,6 +123,18 @@
       </div>
       {% endif %}
     </div>
+
+    {% for line in case.fanout_evidence %}
+    <div class="evidence"><strong>Confirmed against the data.</strong> {{ line }}</div>
+    {% endfor %}
+
+    {% if case.diff %}
+    <h4>What the repair changed</h4>
+    <pre class="diff">{% for line in case.diff.split('\n') %}<span class="{{ 'add' if line.startswith('+') and not line.startswith('+++') else ('del' if line.startswith('-') and not line.startswith('---') else ('hunk' if line.startswith('@@') else 'ctx')) }}">{{ line }}</span>{% endfor %}</pre>
+    {% endif %}
+    {% for reason in case.repair_declined %}
+    <div class="declined">Not repaired. {{ reason }}</div>
+    {% endfor %}
 
     {% if case.value_rows %}
     <table>

@@ -50,7 +50,8 @@ nl2sql_guard = ["templates/*.j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+# No addopts. A -q here plus a -q on the command line is -qq, which suppresses
+# the pass count, and the pass count is the point of the captured test run.
 
 [tool.ruff]
 line-length = 110
