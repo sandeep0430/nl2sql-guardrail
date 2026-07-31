@@ -406,6 +406,12 @@ def write_markdown(results: dict[str, Any]) -> None:
         for name, stats in results["execution"]["per_query"].items():
             lines.append(f"| {name} | {stats['p50_ms']:.3f} | {stats['p95_ms']:.3f} |")
         lines.append("")
+    lines.append("## History")
+    lines.append("")
+    lines.append("The first run of this script, before the suggestion search was optimised, measured")
+    lines.append("schema grounding at p95 26.0233 ms on the 160 table contract against 9.5711 ms after.")
+    lines.append("Both numbers came from this script; the change and the reason are in commit 6061e32.")
+    lines.append("")
     OUT_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

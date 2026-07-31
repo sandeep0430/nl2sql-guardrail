@@ -130,7 +130,7 @@ stated reason rather than applied, so an unrepairable query is refused rather th
 | rich | The CLI tables and the verdict output | The verdict is a table of six checks with a status each, and a refusal has to be readable in a terminal by the person it refused. |
 | matplotlib | The evaluation and benchmark charts | The charts are generated from the committed result JSON by a script in the repository, so every bar traces to a measurement rather than to a drawing. |
 | playwright | Renders the HTML report headless for the screenshot | The screenshot in this README is the actual report, rendered by chromium at 1440 wide, not a mock. |
-| pytest, ruff | 163 tests at 89% coverage, and the lint gate | Every rule needs both a test that it fires and a test that it stays quiet, which is most of the suite. |
+| pytest, ruff | 164 tests at 89% coverage, and the lint gate | Every rule needs both a test that it fires and a test that it stays quiet, which is most of the suite. |
 | Snowflake, Azure SQL, Postgres | Dialect targets only | Transpiled with sqlglot and re-parsed in the target dialect in the test suite. Never a runtime dependency: nothing in this repository needs a cloud account. |
 
 ## Quickstart
@@ -199,7 +199,7 @@ into correctness. Right: the cost, in counts so a zero reads as a zero. Source:
 
 *A real session captured to `docs/terminal_session.txt` and rendered to PNG. A clarifying
 question instead of a guess, a fan-out caught and repaired with its diff and its empirical
-confirmation, `explain GRN001`, and the test suite: 163 passed.*
+confirmation, `explain GRN001`, and the test suite: 164 passed.*
 
 ## Performance under load
 
@@ -221,9 +221,9 @@ Overhead: validation p50 4.56 ms against an execution p50 of 7.22 ms on the loca
 sample, or **63.1% of query time**. Two reasons not to carry that percentage anywhere. It is an
 upper bound by construction, because the contract describes a 48.2 million row production table
 and the denominator in production is orders of magnitude larger while the numerator does not
-move. It is also the noisiest number here: the denominator is DuckDB on a shared container, and
-a re-run from a fresh clone during the self-audit measured the same validation cost against a
-10.12 ms execution p50 and reported 42.5%. The number worth carrying is the numerator: 4.56 ms
+move. It is also the noisiest number here: the denominator is DuckDB on a container shared with other
+builds, and two re-runs during the self-audit measured 42.5% and 42.1% for the same code, both
+because the execution p50 moved rather than the validation p50. The number worth carrying is the numerator: 4.56 ms
 per query.
 
 ![Benchmark](docs/screenshots/benchmark_latency.png)

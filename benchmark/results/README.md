@@ -63,3 +63,9 @@ Grounding check only, p50 milliseconds:
 | cte_five_table | 12.621 | 15.637 |
 | fanout_three_table | 7.224 | 7.465 |
 
+## History
+
+The first run of this script, before the suggestion search was optimised, measured
+schema grounding at p95 26.0233 ms on the 160 table contract against 9.5711 ms after.
+Both numbers came from this script; the change and the reason are in commit 6061e32.
+
