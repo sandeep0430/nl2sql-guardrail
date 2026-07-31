@@ -218,10 +218,13 @@ result and the absolute milliseconds as an order of magnitude.
 | Grown | 160 | 1,274 | 10.20 ms | 13.87 ms | 16.84 ms | 0.0114 ms | 8.97 ms |
 
 Overhead: validation p50 4.56 ms against an execution p50 of 7.22 ms on the local 40k order
-sample, or **63.1% of query time**. That percentage is an upper bound and a bad one: the
-contract describes a 48.2 million row production table, so the denominator in production is
-orders of magnitude larger while the numerator does not move. The number worth carrying is the
-numerator: 4.56 ms per query.
+sample, or **63.1% of query time**. Two reasons not to carry that percentage anywhere. It is an
+upper bound by construction, because the contract describes a 48.2 million row production table
+and the denominator in production is orders of magnitude larger while the numerator does not
+move. It is also the noisiest number here: the denominator is DuckDB on a shared container, and
+a re-run from a fresh clone during the self-audit measured the same validation cost against a
+10.12 ms execution p50 and reported 42.5%. The number worth carrying is the numerator: 4.56 ms
+per query.
 
 ![Benchmark](docs/screenshots/benchmark_latency.png)
 
