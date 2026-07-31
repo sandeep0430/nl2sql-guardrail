@@ -77,7 +77,9 @@ def build_case(
         ],
         "repaired_sql": fix.repaired_sql if fix and fix.changed else None,
         "repair_actions": [a.strategy for a in fix.actions] if fix else [],
-        "values": [],
+        # Named value_rows, not values: in Jinja `case.values` resolves to the
+        # dict method before the key, so the table silently iterated a builtin.
+        "value_rows": [],
         "value_label": value_column or "metric total",
     }
 
@@ -118,7 +120,7 @@ def build_case(
             "wrong": False,
         }
     )
-    case["values"] = rows
+    case["value_rows"] = rows
     return case
 
 

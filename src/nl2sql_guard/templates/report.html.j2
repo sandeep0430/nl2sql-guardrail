@@ -102,11 +102,11 @@
       {% endif %}
     </div>
 
-    {% if case.values %}
+    {% if case.value_rows %}
     <table>
       <thead><tr><th>Query</th><th>Rows</th><th>{{ case.value_label }}</th><th>Difference against the reference</th></tr></thead>
       <tbody>
-      {% for row in case.values %}
+      {% for row in case.value_rows %}
         <tr>
           <td>{{ row.label }}</td>
           <td class="num">{{ row.rows }}</td>
