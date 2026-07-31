@@ -2,7 +2,7 @@
 
 **A validation layer between a text-to-SQL model and the warehouse that caught 30 of 30 wrong generations before execution, at 4.56 ms per query.**
 
-[![ci](https://github.com/sandeepponugoti/nl2sql-guardrail/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+[![ci](https://github.com/Sandeep0430/nl2sql-guardrail/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 [![coverage](https://img.shields.io/badge/coverage-89%25-3f7d58)](#tests-and-coverage)
 [![license](https://img.shields.io/badge/license-MIT-2b5d7d)](LICENSE)
 [![wrong generations caught](https://img.shields.io/badge/wrong%20generations%20caught-30%20of%2030-b3261e)](benchmark/results/evaluation.json)
@@ -139,7 +139,7 @@ Prerequisites: Python 3.11 or newer, git, and about 200 MB of disk. No database 
 account, no model API key.
 
 ```bash
-git clone https://github.com/sandeepponugoti/nl2sql-guardrail.git
+git clone https://github.com/Sandeep0430/nl2sql-guardrail.git
 cd nl2sql-guardrail
 
 python3 -m venv .venv && source .venv/bin/activate
@@ -369,7 +369,7 @@ That exception is narrow by construction, needs every column in the conjunct to 
 outer-joined alias, and deliberately does not extend to `COUNT(*)`, which still counts the
 preserved row.
 
-All five are fixed in [`e3ee335`](https://github.com/sandeepponugoti/nl2sql-guardrail/commit/e3ee335)
+All five are fixed in [`e3ee335`](https://github.com/Sandeep0430/nl2sql-guardrail/commit/e3ee335)
 with a regression test each, and the false refusal rate is now 0 of 90. The number is a
 regression guard, not an estimate of the production rate, and it is worth stating why: the suite
 that produced it was written by the same person as the rules, and the fixes were made against
@@ -379,7 +379,7 @@ ranks a confident correct scorer above a useless one failed, because a constant 
 base rate has an ECE of exactly zero. The evaluation report was publishing an ECE improvement as
 a headline. It now reports sharpness beside it, and the limit is written into the metric's own
 docstring so the next reader hits it before publishing a number
-([`53e7e92`](https://github.com/sandeepponugoti/nl2sql-guardrail/commit/53e7e92)).
+([`53e7e92`](https://github.com/Sandeep0430/nl2sql-guardrail/commit/53e7e92)).
 
 ## Future work
 

@@ -40,7 +40,7 @@ dev = [
 nl2sql-guard = "nl2sql_guard.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/sandeepponugoti/nl2sql-guardrail"
+Homepage = "https://github.com/Sandeep0430/nl2sql-guardrail"
 
 [tool.setuptools.packages.find]
 where = ["src"]
