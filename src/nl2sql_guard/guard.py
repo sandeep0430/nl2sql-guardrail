@@ -9,8 +9,8 @@ from typing import Any
 from .analysis import Analysis, ParseFailure, analyse
 from .catalog import Catalog, Metric
 from .checks import ALL_CHECKS, CheckContext, estimate_scan
-from .config import Config
 from .confidence import Calibrator, load_calibrator, raw_score
+from .config import Config
 from .findings import Finding, blocks, max_severity
 
 ALLOW = "allow"

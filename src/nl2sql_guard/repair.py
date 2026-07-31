@@ -26,6 +26,7 @@ whose many side other tables join through.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from difflib import unified_diff
 from typing import Any
 
 import sqlglot
@@ -38,6 +39,14 @@ from .findings import Finding
 from .guard import Guardrail, Verdict
 
 AGGREGATABLE = {"SUM", "COUNT", "AVG", "MIN", "MAX"}
+
+
+def _pretty(sql: str, dialect: str = "duckdb") -> str:
+    """Format a statement the way the repairer prints it, for diffing."""
+    try:
+        return sqlglot.transpile(sql, read=dialect, write=dialect, pretty=True)[0]
+    except Exception:
+        return sql.strip()
 
 
 @dataclass
@@ -61,9 +70,34 @@ class RepairResult:
     def changed(self) -> bool:
         return self.repaired_sql is not None and self.repaired_sql.strip() != self.original_sql.strip()
 
+    @property
+    def diff(self) -> str:
+        """Unified diff of the rewrite. Never returned empty when changed is True.
+
+        A repair the user cannot see is a repair the user cannot check, and the
+        first time a silent rewrite produces a number someone disagrees with,
+        the tool is switched off. Every caller that shows a repaired statement
+        shows this next to it.
+        """
+        if not self.changed or self.repaired_sql is None:
+            return ""
+        # Both sides go through the same printer first. The repair rebuilds the
+        # statement from the AST, so without this every line differs by layout
+        # and the one line that actually changed is lost in the noise.
+        return "\n".join(
+            unified_diff(
+                _pretty(self.original_sql).splitlines(),
+                _pretty(self.repaired_sql).splitlines(),
+                fromfile="generated.sql",
+                tofile="repaired.sql",
+                lineterm="",
+            )
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "repaired": self.changed,
+            "diff": self.diff,
             "actions": [a.__dict__ for a in self.actions],
             "declined": self.declined,
             "repaired_sql": self.repaired_sql,
@@ -409,6 +443,12 @@ def repair(verdict: Verdict, guard: Guardrail) -> RepairResult:
     for finding in sorted(verdict.findings, key=lambda f: -f.rank):
         kind = _HANDLERS.get(finding.defect_class)
         if kind is None:
+            # No strategy exists for this class. Say so rather than returning a
+            # silent empty result: the caller has to be able to tell "nothing
+            # was wrong" from "something was wrong and I will not guess".
+            declined.append(
+                f"{finding.rule}: {finding.defect_class} has no deterministic repair, so it is refused"
+            )
             continue
         action: RepairAction | None = None
         reason: str | None = None

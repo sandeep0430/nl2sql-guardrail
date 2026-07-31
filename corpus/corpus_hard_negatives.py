@@ -352,7 +352,7 @@ WHERE e.event_date >= DATE '2024-03-01'
     Q(
         id="h015",
         suite="false_refusal",
-        question="What is the average number of parcels per shipped order in 2024?",
+        question="On average, how many parcels did each shipped order need in 2024?",
         complexity="advanced",
         metric="",
         value_column="avg_parcels",

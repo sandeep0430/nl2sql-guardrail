@@ -61,7 +61,7 @@ def expression_signature(sql: str) -> Signature | None:
     # SUM(a) - SUM(b) collapses to SUM over signed terms when every leaf is the
     # same aggregate.
     if isinstance(node, exp.Add | exp.Sub):
-        aggs = [n for n in node.find_all(exp.AggFunc)]
+        aggs = list(node.find_all(exp.AggFunc))
         funcs = {type(a).__name__.upper() for a in aggs}
         if len(funcs) == 1 and funcs != {"COUNT"} and aggs:
             terms = _flatten_terms(node)

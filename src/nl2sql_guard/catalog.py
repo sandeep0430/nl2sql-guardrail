@@ -285,6 +285,16 @@ class Catalog:
                 token = syn.replace("_", " ").lower()
                 if token in lowered and (best is None or len(token) > best[0]):
                     best = (len(token), metric)
+        if best is not None:
+            return best[1]
+        # Fall back to the glossary: "sold the most units" is not a synonym of
+        # units_sold, but "units" is a glossary term that names the metric.
+        for entry in self.glossary:
+            if not entry.metric or entry.ambiguous:
+                continue
+            token = entry.term.lower()
+            if f" {token} " in f" {lowered} " and (best is None or len(token) > best[0]):
+                best = (len(token), self.metrics[entry.metric])
         return best[1] if best else None
 
 

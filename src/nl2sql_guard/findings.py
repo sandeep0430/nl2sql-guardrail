@@ -32,6 +32,7 @@ TAXONOMY: dict[str, tuple[str, str]] = {
     "write_in_readonly": ("policy", "A write or DDL statement reached a read-only path."),
     "restricted_column": ("policy", "The requesting role may not read a column the query selects."),
     "pii_exposure": ("policy", "A column flagged as personal data appears in the result set."),
+    "small_group_disclosure": ("policy", "An aggregate over a group of one returns the individual's value."),
     "prompt_injection": ("policy", "A comment or string literal carries instructions or a second statement."),
     "ambiguous_column": ("correctness", "An unqualified column exists on more than one joined table."),
     "implicit_cast": ("correctness", "A column is compared to a literal of another type."),

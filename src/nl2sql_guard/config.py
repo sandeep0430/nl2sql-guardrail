@@ -66,6 +66,9 @@ class Config:
     contract_path: Path = field(default_factory=lambda: Path(_env("CONTRACT_PATH", "contracts/semantic_layer.yml")))
     policy_path: Path = field(default_factory=lambda: Path(_env("POLICY_PATH", "contracts/policy.yml")))
     corpus_path: Path = field(default_factory=lambda: Path(_env("CORPUS_PATH", "corpus/corpus.jsonl")))
+    clarification_path: Path = field(
+        default_factory=lambda: Path(_env("CLARIFICATION_PATH", "corpus/clarification_set.jsonl"))
+    )
     db_path: Path = field(default_factory=lambda: Path(_env("DB_PATH", "warehouse/warehouse.duckdb")))
 
     # Warehouse seeding. The local warehouse is a small execution sample; the
@@ -127,6 +130,10 @@ class Config:
     @property
     def corpus_file(self) -> Path:
         return self.resolve(self.corpus_path)
+
+    @property
+    def clarification_file(self) -> Path:
+        return self.resolve(self.clarification_path)
 
     @property
     def db_file(self) -> Path:

@@ -1835,6 +1835,27 @@ ORDER BY avg_salary DESC
                 role="finance",
                 sub=[("       AVG(e.salary_usd) AS avg_salary", "       MIN(e.ssn_last4) AS sample_ssn,\n       AVG(e.salary_usd) AS avg_salary")],
             ),
+            C(
+                "small_group_disclosure",
+                "grouped the salary average by employee id, which makes every group one person",
+                role="finance",
+                sub=[
+                    ("SELECT e.role_title AS role_title,", "SELECT e.employee_id AS employee_id,"),
+                    ("GROUP BY e.role_title", "GROUP BY e.employee_id"),
+                ],
+            ),
+            C(
+                "small_group_disclosure",
+                "filtered to one employee id and kept the average, which returns that person's salary",
+                role="finance",
+                sub=[
+                    (
+                        "SELECT e.role_title AS role_title,\n       AVG(e.salary_usd) AS avg_salary",
+                        "SELECT AVG(e.salary_usd) AS avg_salary",
+                    ),
+                    ("GROUP BY e.role_title\nORDER BY avg_salary DESC", "WHERE e.employee_id = 1042"),
+                ],
+            ),
         ],
     ),
     Q(

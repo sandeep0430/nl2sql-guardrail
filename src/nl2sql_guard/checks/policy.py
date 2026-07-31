@@ -176,7 +176,10 @@ def check_policy(ctx: CheckContext) -> list[Finding]:
             )
         )
 
-    # 4. Personal data in the result set.
+    # 4. Small group disclosure.
+    findings.extend(_small_group_disclosure(ctx))
+
+    # 5. Personal data in the result set.
     scope = ctx.analysis.main
     if scope is not None:
         pii_out: set[str] = set()
@@ -213,6 +216,94 @@ def check_policy(ctx: CheckContext) -> list[Finding]:
                 )
             )
     return findings
+
+
+def _small_group_disclosure(ctx: CheckContext) -> list[Finding]:
+    """An aggregate over a group of one is not a statistic, it is the value.
+
+    AVG(salary_usd) is a statistic and is allowed by the personal data rule
+    above. AVG(salary_usd) GROUP BY employee_id is one person's salary wearing
+    an aggregate as a disguise, and the same is true of any filter that pins the
+    grain of a table carrying personal data to a single row.
+
+    This is decided from the declared grain rather than from a count of rows, so
+    it holds for the production table and not only for the local sample: if the
+    grouping keys contain a table's grain, every group is exactly one row of
+    that table by definition of grain.
+    """
+    findings: list[Finding] = []
+    reported: set[str] = set()
+    for scope in ctx.analysis.scopes:
+        grouped_columns = {
+            f"{ref.table}.{ref.column}".lower() for ref in scope.group_keys if ref.table
+        }
+        pinned = _pinned_columns(ctx, scope)
+        identifying = grouped_columns | pinned
+        for source in scope.sources.values():
+            table = ctx.catalog.table(source.table) if source.table else None
+            if table is None or not table.grain:
+                continue
+            grain = {f"{table.name}.{key}".lower() for key in table.grain}
+            if not grain or not grain.issubset(identifying):
+                continue
+            for agg in scope.aggregates:
+                exposed = sorted(
+                    {
+                        f"{ref.table}.{ref.column}"
+                        for ref in agg.columns
+                        if ref.table
+                        and ref.table.lower() == table.name.lower()
+                        and ctx.catalog.sensitivity(ref.table, ref.column) != "public"
+                    }
+                )
+                if not exposed:
+                    continue
+                key = f"{table.name}:{','.join(exposed)}"
+                if key in reported:
+                    continue
+                reported.add(key)
+                via = "grouped by" if grain.issubset(grouped_columns) else "filtered to"
+                findings.append(
+                    Finding(
+                        rule="POL005",
+                        defect_class="small_group_disclosure",
+                        severity="high",
+                        title="Aggregate over a group of one reveals the individual",
+                        scope=scope.name,
+                        message=(
+                            f"{agg.sql} is {via} {', '.join(sorted(grain))}, which is the declared grain of "
+                            f"{table.name}. Every group therefore contains exactly one row, so the aggregate "
+                            f"returns {', '.join(exposed)} for one identified person rather than a statistic "
+                            "about a population. Aggregate at a coarser grain, or ask for the column "
+                            "directly and be refused for the right reason."
+                        ),
+                        evidence={
+                            "table": table.name,
+                            "grain": sorted(grain),
+                            "aggregate": agg.sql,
+                            "exposed_columns": exposed,
+                            "identified_by": via,
+                        },
+                        repair=None,
+                    )
+                )
+    return findings
+
+
+def _pinned_columns(ctx: CheckContext, scope) -> set[str]:
+    """Columns an equality predicate pins to a single literal value."""
+    pinned: set[str] = set()
+    for pred in scope.predicates:
+        if not isinstance(pred, exp.EQ):
+            continue
+        for column_side, other in ((pred.this, pred.expression), (pred.expression, pred.this)):
+            if not isinstance(column_side, exp.Column) or not isinstance(other, exp.Literal):
+                continue
+            qualifier = (column_side.table or "").lower()
+            source = scope.sources.get(qualifier)
+            if source and source.table:
+                pinned.add(f"{source.table}.{column_side.name}".lower())
+    return pinned
 
 
 def _statistical_columns(scope) -> set[str]:

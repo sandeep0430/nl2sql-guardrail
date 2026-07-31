@@ -5,6 +5,7 @@ Exit codes are the contract with a pipeline:
   1  at least one statement was blocked
   2  at least one statement was routed to human review and --strict was set
   3  the command could not run (missing contract, missing warehouse, bad input)
+  4  the question was ambiguous and a clarifying question came back instead
 """
 
 from __future__ import annotations
@@ -20,16 +21,26 @@ from rich.console import Console
 from rich.table import Table
 
 from .catalog import Catalog, ContractError, load_catalog
-from .config import Config, load_config
+from .checks import CHECK_NAMES
 from .confidence import save_calibrator
+from .config import Config, load_config
 from .corpus import load_corpus
 from .dialects import TARGETS, transpile_all
-from .evaluate import refit_calibrator, run_evaluation, write_report
+from .evaluate import (
+    refit_calibrator,
+    run_clarification_eval,
+    run_end_to_end,
+    run_evaluation,
+    write_report,
+)
 from .execution import Warehouse
-from .findings import Finding
+from .findings import Finding, max_severity
 from .generator import build_generator
 from .guard import ALLOW, BLOCK, REVIEW, Guardrail, Verdict
 from .logging_setup import RUN_ID, setup_logging, sql_fingerprint
+from .pipeline import CLARIFIED, REFUSED, AskResult, ask
+from .reasons import by_family
+from .reasons import explain as explain_code
 from .repair import repair
 from .report import report_for_queries
 from .seed import seed_warehouse
@@ -38,6 +49,7 @@ EXIT_OK = 0
 EXIT_BLOCKED = 1
 EXIT_REVIEW = 2
 EXIT_ERROR = 3
+EXIT_CLARIFY = 4
 
 SEVERITY_COLOUR = {
     "critical": "bold red",
@@ -50,11 +62,16 @@ DECISION_COLOUR = {ALLOW: "green", REVIEW: "yellow", BLOCK: "bold red"}
 
 
 def _read_sql(source: str) -> str:
+    """A path, a literal statement, or - for stdin.
+
+    A statement is not a path, and asking the filesystem about one raises
+    ENAMETOOLONG rather than returning False, so the shape is checked first.
+    """
     if source == "-":
         return sys.stdin.read()
-    path = Path(source)
-    if path.is_file():
-        return path.read_text(encoding="utf-8")
+    looks_like_a_path = "\n" not in source and len(source) < 200 and " " not in source.strip()
+    if looks_like_a_path and Path(source).is_file():
+        return Path(source).read_text(encoding="utf-8")
     return source
 
 
@@ -94,6 +111,10 @@ def _evidence_line(finding: Finding) -> str:
             value = "; ".join(str(v) for v in value)
         parts.append(f"{key}={value}")
     return "  ".join(parts)
+
+
+def _pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1%}"
 
 
 def _exit_code(verdicts: Sequence[Verdict], strict: bool) -> int:
@@ -253,8 +274,154 @@ def cmd_repair(args: argparse.Namespace, config: Config, catalog: Catalog, conso
     return _exit_code([verdict], args.strict)
 
 
+def cmd_ask(args: argparse.Namespace, config: Config, catalog: Catalog, console: Console) -> int:
+    guard = Guardrail(catalog, config)
+    generator = build_generator(args.generator or config.generator, corpus_path=config.corpus_file)
+    warehouse = Warehouse(config.db_file) if config.db_file.is_file() else None
+    try:
+        answer = ask(
+            args.question,
+            guard,
+            catalog,
+            config,
+            generator=generator,
+            metric=args.metric,
+            role=args.role or config.role,
+            warehouse=warehouse,
+            allow_repair=not args.no_repair,
+        )
+    finally:
+        if warehouse is not None:
+            warehouse.close()
+
+    if args.json:
+        console.print_json(json.dumps(answer.to_dict()))
+        return _ask_exit_code(answer)
+
+    console.print(f"[bold]question[/bold]  {answer.question}")
+    console.print(
+        f"[dim]generator: {answer.generator} (offline template writer, no model API is called)[/dim]\n"
+    )
+
+    if answer.outcome == CLARIFIED and answer.clarification is not None:
+        clar = answer.clarification
+        console.print(f"[yellow]CLARIFICATION NEEDED[/yellow]  {clar.code}")
+        console.print(f"\n[bold]{clar.ask}[/bold]")
+        console.print(f"\n{clar.reason}")
+        if clar.options:
+            console.print("options: " + ", ".join(clar.options))
+        console.print(f"\n[dim]{answer.elapsed_ms:.1f} ms, no SQL was generated[/dim]")
+        return EXIT_CLARIFY
+
+    console.print("[dim]--- generated SQL ---[/dim]")
+    console.print(answer.sql)
+    console.print("")
+    if answer.verdict is not None:
+        _print_check_table(console, answer.verdict)
+        _print_verdict(console, answer.verdict)
+    for evidence in answer.evidence:
+        console.print(f"\n[bold]empirical check[/bold]  {evidence.sentence}")
+
+    if answer.repair is not None and answer.repair.changed:
+        console.print("\n[green]--- repair applied ---[/green]")
+        for action in answer.repair.actions:
+            console.print(f"  {action.strategy}: {action.detail}")
+        console.print("")
+        _print_diff(console, answer.repair.diff)
+        for reason in answer.repair.declined:
+            console.print(f"[yellow]declined[/yellow] {reason}")
+    elif answer.outcome == REFUSED and answer.repair is not None:
+        for reason in answer.repair.declined:
+            console.print(f"[yellow]not repairable[/yellow] {reason}")
+
+    console.print(f"\n[bold]outcome[/bold]  {answer.outcome.upper()}  ({answer.elapsed_ms:.1f} ms end to end)")
+    if answer.outcome == REFUSED:
+        console.print(
+            "The query was not run. The reasons above are the whole explanation; "
+            "`nl2sql-guard explain <code>` prints more on any of them."
+        )
+    if answer.result is not None:
+        _print_result(console, answer.result)
+    elif answer.answered:
+        console.print("[yellow]no local warehouse, nothing executed. Run `nl2sql-guard seed`.[/yellow]")
+    return _ask_exit_code(answer)
+
+
+def _ask_exit_code(answer: AskResult) -> int:
+    if answer.outcome == CLARIFIED:
+        return EXIT_CLARIFY
+    if answer.outcome == REFUSED:
+        return EXIT_BLOCKED
+    return EXIT_OK
+
+
+def _print_check_table(console: Console, verdict: Verdict) -> None:
+    by_family: dict[str, list[Finding]] = {name: [] for name in CHECK_NAMES}
+    for finding in verdict.findings:
+        by_family.setdefault(finding.category, []).append(finding)
+    table = Table(title="guardrail checks", header_style="bold")
+    table.add_column("check")
+    table.add_column("status")
+    table.add_column("findings", justify="right")
+    table.add_column("worst severity")
+    for family, items in by_family.items():
+        status = "[green]pass[/green]" if not items else "[red]fail[/red]"
+        table.add_row(family, status, str(len(items)), max_severity(items) if items else "-")
+    console.print(table)
+
+
+def _print_diff(console: Console, diff: str) -> None:
+    for line in diff.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            console.print(f"[green]{line}[/green]")
+        elif line.startswith("-") and not line.startswith("---"):
+            console.print(f"[red]{line}[/red]")
+        elif line.startswith("@@"):
+            console.print(f"[cyan]{line}[/cyan]")
+        else:
+            console.print(f"[dim]{line}[/dim]")
+
+
+def _print_result(console: Console, result) -> None:
+    if not result.ok:
+        console.print(f"[red]execution failed:[/red] {result.error}")
+        return
+    table = Table(title=f"result, {result.row_count} row(s)", header_style="bold")
+    for column in result.columns:
+        table.add_column(column)
+    for row in result.rows[:10]:
+        table.add_row(*[f"{v:,.2f}" if isinstance(v, float) else str(v) for v in row])
+    console.print(table)
+
+
+def cmd_explain(args: argparse.Namespace, config: Config, catalog: Catalog, console: Console) -> int:
+    if not args.code:
+        table = Table(title="reason codes", header_style="bold")
+        table.add_column("code")
+        table.add_column("family")
+        table.add_column("title")
+        table.add_column("repairable")
+        for family, items in by_family().items():
+            for reason in items:
+                table.add_row(reason.code, family, reason.title, "yes" if reason.repairable else "no")
+        console.print(table)
+        return EXIT_OK
+    reason = explain_code(args.code)
+    if reason is None:
+        console.print(f"[red]unknown reason code {args.code!r}[/red]")
+        console.print("Run `nl2sql-guard explain` with no argument for the full list.")
+        return EXIT_ERROR
+    console.print(f"[bold]{reason.code}[/bold]  {reason.title}")
+    console.print(f"[dim]family {reason.family}, defect class {reason.defect_class}, "
+                  f"{'repairable' if reason.repairable else 'not repairable'}[/dim]\n")
+    console.print(f"[bold]What fired[/bold]\n  {reason.what}\n")
+    console.print(f"[bold]Why it matters[/bold]\n  {reason.why}\n")
+    console.print(f"[bold]What to do[/bold]\n  {reason.fix}")
+    return EXIT_OK
+
+
 def cmd_generate(args: argparse.Namespace, config: Config, catalog: Catalog, console: Console) -> int:
-    generator = build_generator(args.generator or config.generator)
+    generator = build_generator(args.generator or config.generator, corpus_path=config.corpus_file)
     guard = Guardrail(catalog, config)
     sql = generator.generate(args.question, catalog)
     console.print(f"[dim]generator: {generator.name} (offline, no model call)[/dim]")
@@ -313,7 +480,14 @@ def cmd_batch(args: argparse.Namespace, config: Config, catalog: Catalog, consol
 
 
 def cmd_evaluate(args: argparse.Namespace, config: Config, catalog: Catalog, console: Console) -> int:
-    report = run_evaluation(catalog, config, execute=not args.no_execute)
+    guard = Guardrail(catalog, config)
+    report = run_evaluation(catalog, config, guard=guard, execute=not args.no_execute)
+    report["clarification"] = run_clarification_eval(catalog, config)
+    if not args.no_execute:
+        report["end_to_end"] = {
+            name: run_end_to_end(catalog, config, guard=guard, generator_name=name)
+            for name in ([args.generator] if args.generator else ["stub", "fixture"])
+        }
     output = Path(args.output) if args.output else config.eval_file
     write_report(report, output)
 
@@ -379,6 +553,45 @@ def cmd_evaluate(args: argparse.Namespace, config: Config, catalog: Catalog, con
         f"repair: {rep['candidates_repaired']} defective generations rewritten, "
         f"{rep['repaired_matching_reference']} of them returned exactly the reference answer"
     )
+
+    fr = report["false_refusal"]
+    console.print(
+        f"\nfalse refusal: {fr['overall']['blocked']} of {fr['overall']['candidates']} correct candidates "
+        f"blocked ({fr['overall']['false_refusal_rate']:.1%}), of which "
+        f"{fr['false_refusal_suite']['blocked']} of {fr['false_refusal_suite']['candidates']} in the "
+        "deliberately awkward suite"
+    )
+
+    clar = report["clarification"]
+    console.print(
+        f"clarification: fires on {clar['ambiguous_detected']} of {clar['ambiguous_questions']} ambiguous "
+        f"questions ({clar['ambiguous_exact_code']} with the expected code) and on "
+        f"{clar['benchmark_clarified']} of {clar['benchmark_questions']} benchmark questions "
+        f"({clar['benchmark_clarification_rate']:.1%})"
+    )
+
+    for name, e2e in (report.get("end_to_end") or {}).items():
+        table = Table(
+            title=f"end to end, {name} provider, every answer executed against the warehouse",
+            header_style="bold",
+        )
+        table.add_column("measure")
+        table.add_column("value", justify="right")
+        table.add_row("questions", str(e2e["questions"]))
+        table.add_row("clarified before generating", f"{e2e['clarified']} ({_pct(e2e['clarification_rate'])})")
+        table.add_row("attempted", str(e2e["attempted"]))
+        table.add_row("generator execution accuracy", _pct(e2e["generator_execution_accuracy"]))
+        table.add_row("wrong generations", str(e2e["wrong_generations"]))
+        table.add_row(
+            "caught before execution", f"{e2e['caught_before_execution']} ({_pct(e2e['catch_rate_on_wrong'])})"
+        )
+        table.add_row("repaired into correctness", str(e2e["repaired_into_correctness"]))
+        table.add_row("missed", str(e2e["missed_wrong_generations"]))
+        table.add_row("false refusals", f"{e2e['false_refusals']} ({_pct(e2e['false_refusal_rate'])})")
+        table.add_row("delivered execution accuracy", _pct(e2e["delivered_execution_accuracy"]))
+        table.add_row("p50 / p95 latency ms", f"{e2e['latency_ms']['p50']:.1f} / {e2e['latency_ms']['p95']:.1f}")
+        console.print(table)
+
     console.print(f"\nwritten to {output}")
     return EXIT_OK
 
@@ -467,6 +680,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--orders", type=int, help="number of order rows to generate")
     p.set_defaults(func=cmd_seed)
 
+    p = sub.add_parser("ask", help="ask a question in English: generate, validate, repair, run")
+    p.add_argument("question")
+    p.add_argument("--metric", help="certified metric the question maps to")
+    p.add_argument("--generator", choices=["stub", "fixture", "http"])
+    p.add_argument("--no-repair", action="store_true", help="refuse rather than repair")
+    p.add_argument("--json", action="store_true", help="emit the whole trip as JSON")
+    p.set_defaults(func=cmd_ask)
+
+    p = sub.add_parser("explain", help="what a reason code means and what to do about it")
+    p.add_argument("code", nargs="?", help="a reason code such as GRN001, or nothing for the list")
+    p.set_defaults(func=cmd_explain)
+
     p = sub.add_parser("catalog", help="print the semantic contract")
     p.set_defaults(func=cmd_catalog)
 
@@ -501,7 +726,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("evaluate", help="run the labelled corpus and write the measured results")
     p.add_argument("--output", help="where to write the evaluation JSON")
-    p.add_argument("--no-execute", action="store_true", help="skip warehouse execution")
+    p.add_argument("--no-execute", action="store_true", help="skip warehouse execution and the end to end run")
+    p.add_argument("--generator", choices=["stub", "fixture", "http"], help="generator for the end to end run")
     p.set_defaults(func=cmd_evaluate)
 
     p = sub.add_parser("calibrate", help="refit the confidence calibrator from the corpus")

@@ -7,16 +7,17 @@ whatever generator a team already has.
 
 Three implementations ship:
 
-  stub     a deterministic template generator that reads the contract's tables,
-           columns and synonyms and writes a query for a question. It is given
-           the schema, exactly as a model would be, and is not given the metric
-           contract. That is the point: it reproduces the most common real
-           failure, a query that is structurally fine and quietly ignores the
-           filters the certified metric is defined with.
+  stub     a deterministic template and retrieval generator. It resolves the
+           metric through the contract's synonym index and business glossary,
+           picks the grouping dimension from the wording, resolves the join path
+           from the declared paths, and writes the query the semantic layer
+           implies. It genuinely answers the simpler benchmark questions and
+           genuinely fails on the harder ones; both numbers are measured.
 
-  fixture  replays a committed corpus candidate for a question id. Used by the
-           evaluation harness so the measured numbers come from the labelled
-           corpus rather than from anything generated at run time.
+  fixture  replays one committed corpus candidate per question, a recorded
+           generation carrying a realistic mistake. This is how the guardrail is
+           measured against the failure modes a model actually produces without
+           calling one.
 
   http     the shape a real integration takes. It reads an endpoint from the
            environment and raises a clear error when there is none, which is
@@ -25,9 +26,11 @@ Three implementations ship:
 
 from __future__ import annotations
 
+import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 from .catalog import Catalog
@@ -69,9 +72,23 @@ class Generator(Protocol):
 
 @dataclass
 class TemplateGenerator:
-    """Deterministic offline generator. Knows the schema, not the contract."""
+    """Deterministic offline generator: retrieval over the contract, then a template.
+
+    It reads the same three things a prompt would carry: the metric a question
+    maps to through the synonym index, the dimension the wording asks to group
+    by, and the time window. It then writes the query the semantic layer implies,
+    including the metric's required filters and any join needed to apply them.
+
+    It is not a text-to-SQL model and this repository makes no claim that it is.
+    It handles the shapes the benchmark's simple and multi_join questions are
+    written in, and it gives up on window functions, self joins, ratios and
+    anything needing two metrics at once. The measured accuracy is in the README
+    next to the accuracy of the recorded fixture provider, and the point of both
+    numbers is what the guardrail does with the failures.
+    """
 
     name: str = "stub"
+    apply_metric_filters: bool = True
 
     def generate(self, question: str, catalog: Catalog) -> str:
         lowered = question.lower()
@@ -106,12 +123,50 @@ class TemplateGenerator:
             expression = expression.replace(f"{table}.", f"{_alias(table)}.")
         select_parts.append(f"{expression} AS {metric.name}")
 
-        table = catalog.table(base)
-        bound_column = table.partition_column or table.time_column if table else None
         where: list[str] = []
-        if bound_column:
-            where.append(f"{base_alias}.{bound_column} >= DATE '{start}'")
-            where.append(f"{base_alias}.{bound_column} < DATE '{end}'")
+        joined_tables = {base}
+        for clause in joins:
+            for name in catalog.tables:
+                if f"JOIN {name} " in clause:
+                    joined_tables.add(name)
+
+        if self.apply_metric_filters:
+            for req in metric.required_filters:
+                if req.table not in joined_tables:
+                    clause = _join_clause(catalog, base, base_alias, req.table, _alias(req.table))
+                    if clause is None:
+                        continue
+                    joins.append(clause)
+                    joined_tables.add(req.table)
+                where.append(req.sql.replace(f"{req.table}.", f"{_alias(req.table)}."))
+
+        # The time bound goes on whichever joined table carries a date. A line
+        # level fact has no date of its own and is bounded through its header.
+        bound = _bound_column(catalog, base, joined_tables)
+        if bound is not None:
+            bound_table, bound_column = bound
+            bound_alias = _alias(bound_table)
+            where.append(f"{bound_alias}.{bound_column} >= DATE '{start}'")
+            where.append(f"{bound_alias}.{bound_column} < DATE '{end}'")
+
+            grain = _time_grain(lowered)
+            if grain is not None:
+                qualified = f"{bound_alias}.{bound_column}"
+                term = qualified if grain == "day" else f"DATE_TRUNC('{grain}', {qualified})"
+                label = f"{bound_column}" if grain == "day" else f"{bound_column[:-5]}{grain}"
+                select_parts.insert(0, f"{term} AS {label}")
+                group_parts.insert(0, term)
+
+        # A value the question names, on a column whose contract description
+        # enumerates its values, is a filter and not a grouping.
+        for filter_sql, filter_table in _value_filters(lowered, catalog, joined_tables):
+            if filter_table != base and filter_table not in joined_tables:
+                continue
+            alias = _alias(filter_table)
+            where.append(filter_sql.replace(f"{filter_table}.", f"{alias}."))
+            qualified = filter_sql.split(" =")[0].replace(f"{filter_table}.", f"{alias}.")
+            group_parts = [g for g in group_parts if g != qualified]
+            select_parts = [s for s in select_parts if not s.startswith(f"{qualified} AS")]
 
         sql = [f"SELECT {', '.join(select_parts)}", f"FROM {base} {base_alias}"]
         sql.extend(joins)
@@ -119,21 +174,66 @@ class TemplateGenerator:
             sql.append("WHERE " + "\n  AND ".join(where))
         if group_parts:
             sql.append("GROUP BY " + ", ".join(group_parts))
-            sql.append(f"ORDER BY {metric.name} DESC")
+            sql.append(f"ORDER BY {group_parts[0] if _time_grain(lowered) else metric.name}"
+                       f"{'' if _time_grain(lowered) else ' DESC'}")
+            top = _top_n(lowered)
+            if top:
+                sql.append(f"LIMIT {top}")
         return "\n".join(sql)
 
 
 @dataclass
 class FixtureGenerator:
-    """Replays a committed candidate. index maps question id to SQL."""
+    """Replays one committed candidate per question: a recorded generation.
+
+    The corpus holds several candidates per question, one of which is correct
+    and the rest of which carry a named defect drawn from the published failure
+    taxonomy for text-to-SQL systems. This provider picks one per question and
+    hands it over as though a model had just produced it, which is how the
+    guardrail is measured against realistic mistakes without a model API.
+
+    Selection is deterministic and spread by question index rather than random,
+    so the mix does not move between runs and the same question always replays
+    the same generation.
+    """
 
     index: dict[str, str]
+    # question -> the defect class the corpus labels the replayed candidate
+    # with. The evaluation harness needs it to tell a refusal that cost the user
+    # a correct answer from a refusal that was right for a reason the value
+    # comparison cannot see, such as a policy denial or an injected instruction.
+    labels: dict[str, str] = field(default_factory=dict)
     name: str = "fixture"
 
     def generate(self, question: str, catalog: Catalog) -> str:
         if question not in self.index:
-            raise KeyError(f"no fixture generation for {question!r}")
+            raise KeyError(
+                f"no recorded generation for {question!r}. The fixture provider replays the benchmark "
+                "corpus; use the stub generator for a question that is not in it."
+            )
         return self.index[question]
+
+    @classmethod
+    def from_corpus(cls, path: Path, stride: int = 1) -> FixtureGenerator:
+        """Build the replay index from corpus/corpus.jsonl.
+
+        stride walks the candidate list so consecutive questions replay
+        different positions, which produces a mix of correct generations and
+        defective ones without any randomness.
+        """
+        index: dict[str, str] = {}
+        labels: dict[str, str] = {}
+        for position, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            candidates = record.get("candidates") or []
+            if not candidates:
+                continue
+            chosen = candidates[(position * stride) % len(candidates)]
+            index[record["question"]] = chosen["sql"]
+            labels[record["question"]] = chosen["defect"]
+        return cls(index=index, labels=labels)
 
 
 @dataclass
@@ -157,11 +257,21 @@ class HttpGenerator:
         )
 
 
-def build_generator(name: str, fixtures: dict[str, str] | None = None) -> Generator:
+def build_generator(
+    name: str,
+    fixtures: dict[str, str] | None = None,
+    corpus_path: Path | None = None,
+) -> Generator:
     if name == "stub":
         return TemplateGenerator()
     if name == "fixture":
-        return FixtureGenerator(index=fixtures or {})
+        if fixtures is not None:
+            return FixtureGenerator(index=fixtures)
+        if corpus_path is not None and corpus_path.is_file():
+            return FixtureGenerator.from_corpus(corpus_path)
+        raise ValueError(
+            "the fixture generator needs recorded generations: pass a corpus path or an explicit index"
+        )
     if name == "http":
         return HttpGenerator()
     raise ValueError(f"unknown generator {name!r}; choose stub, fixture or http")
@@ -196,6 +306,74 @@ def _join_clause(catalog: Catalog, base: str, base_alias: str, target: str, targ
             f"JOIN fct_order_items foi ON foi.order_id = {base_alias}.order_id\n"
             f"JOIN {target} {target_alias} ON foi.product_id = {target_alias}.product_id"
         )
+    return None
+
+
+TIME_GRAIN_HINTS = (
+    ("monthly", "month"), ("by month", "month"), ("per month", "month"), ("each month", "month"),
+    ("weekly", "week"), ("by week", "week"), ("per week", "week"),
+    ("daily", "day"), ("by day", "day"), ("per day", "day"), ("each day", "day"),
+    ("by year", "year"), ("per year", "year"), ("yearly", "year"),
+)
+
+# Column descriptions in the contract enumerate their values for the low
+# cardinality dimensions. "retail, online or partner" is a list, and a question
+# naming one of those words is filtering rather than grouping.
+ENUM_PATTERN = re.compile(r"[:\s]([a-z_]+(?:,\s*[a-z_]+)+(?:\s+(?:or|and)\s+[a-z_]+)?)")
+
+
+def _bound_column(catalog: Catalog, base: str, joined: set[str]) -> tuple[str, str] | None:
+    """The table and column the time window should be applied to."""
+    order = [base, *sorted(joined - {base})]
+    for name in order:
+        table = catalog.table(name)
+        if table is None:
+            continue
+        column = table.partition_column or table.time_column
+        if column:
+            return table.name, column
+    return None
+
+
+def _time_grain(lowered: str) -> str | None:
+    for phrase, grain in TIME_GRAIN_HINTS:
+        if phrase in lowered:
+            return grain
+    return None
+
+
+def _value_filters(lowered: str, catalog: Catalog, joined: set[str]) -> list[tuple[str, str]]:
+    """Equality filters implied by a value the question names.
+
+    Reads the enumerated values out of the column descriptions in the contract,
+    which is the retrieval step a prompt would do with the same text.
+    """
+    out: list[tuple[str, str]] = []
+    for name in sorted(joined):
+        table = catalog.table(name)
+        if table is None:
+            continue
+        for column in table.columns:
+            if column.type.upper() != "VARCHAR":
+                continue
+            match = ENUM_PATTERN.search(column.description.lower())
+            if not match:
+                continue
+            values = [v.strip().strip(".") for part in match.group(1).split(",") for v in part.split(" or ")]
+            for value in values:
+                if value and f" {value} " in lowered:
+                    out.append((f"{table.name}.{column.name} = '{value}'", table.name))
+                    break
+    return out
+
+
+def _top_n(lowered: str) -> int | None:
+    """The N in "top 10", the default 10 in a bare "top" or "which ... most"."""
+    match = re.search(r"\btop\s+(\d+)", lowered)
+    if match:
+        return int(match.group(1))
+    if "top " in lowered or " most " in lowered:
+        return 10
     return None
 
 

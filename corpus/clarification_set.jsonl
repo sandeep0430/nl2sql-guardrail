@@ -1,0 +1,15 @@
+{"id": "c001", "question": "What was revenue last quarter?", "expect": "CLR003", "why": "No anchor date. The warehouse's latest loaded day and the asker's today are rarely the same."}
+{"id": "c002", "question": "Show me revenue by region for 2024.", "expect": "CLR001", "why": "Customer billing region and store region disagree for online orders."}
+{"id": "c003", "question": "What is the total amount by segment in 2024?", "expect": "CLR001", "why": "Order value, payment captured and line value are three different amounts."}
+{"id": "c004", "question": "How much did we make?", "expect": "CLR004", "why": "No metric and no window."}
+{"id": "c005", "question": "Break down 2024 by channel.", "expect": "CLR001", "why": "The channel on the order and the channel the store is classified as are separate columns."}
+{"id": "c006", "question": "What was the average discount in 2024?", "expect": "CLR001", "why": "Order level discount and line level allocated discount are different numbers."}
+{"id": "c007", "question": "What was our cost in 2024?", "expect": "CLR001", "why": "Product standard cost and carrier shipping cost."}
+{"id": "c008", "question": "Give me the price by category.", "expect": "CLR001", "why": "List price and the price actually charged on the line."}
+{"id": "c009", "question": "How many orders this month?", "expect": "CLR003", "why": "Relative window with no anchor."}
+{"id": "c010", "question": "What was revenue by country in 2024?", "expect": "CLR001", "why": "Customer country and store country are different attributes."}
+{"id": "c011", "question": "What is the total so far?", "expect": "CLR003", "why": "No metric and no anchored window. The relative window is reported first because it is the cheaper thing for the asker to fix."}
+{"id": "c012", "question": "What was the status breakdown in 2024?", "expect": "CLR001", "why": "Order lifecycle status and payment outcome are separate."}
+{"id": "c013", "question": "Year to date performance please.", "expect": "CLR003", "why": "Year to date against which date."}
+{"id": "c014", "question": "How much have we sold recently?", "expect": "CLR003", "why": "Relative window with no anchor."}
+{"id": "c015", "question": "", "expect": "CLR004", "why": "Empty question. The path must not fall through to a generator."}

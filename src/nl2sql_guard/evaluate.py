@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import Catalog
-from .config import Config
+from .clarify import clarify
 from .confidence import (
     DEFAULT_CALIBRATOR,
     Calibrator,
@@ -36,10 +36,13 @@ from .confidence import (
     reliability_curve,
     sharpness,
 )
+from .config import Config
 from .corpus import CorpusItem, load_corpus
-from .execution import Comparison, Warehouse, compare
+from .execution import Warehouse, compare
 from .findings import CLEAN, TAXONOMY
+from .generator import build_generator
 from .guard import ALLOW, BLOCK, Guardrail
+from .pipeline import ask
 from .repair import repair
 
 
@@ -332,6 +335,165 @@ def _summarise(
         },
         "wall_seconds": round(wall_seconds, 3),
         "outcomes": [asdict(o) for o in outcomes],
+    }
+
+
+def run_end_to_end(
+    catalog: Catalog,
+    config: Config,
+    guard: Guardrail | None = None,
+    generator_name: str | None = None,
+) -> dict[str, Any]:
+    """Every benchmark question through the whole pipeline, executed.
+
+    This is the measurement nobody tuned for. The corpus candidates were written
+    by hand against a taxonomy; these generations come out of the offline
+    template writer, which is given the schema and deliberately not the metric
+    contract. Each generation is executed and compared to the question's gold
+    answer, so "the guardrail caught it" and "the guardrail refused a query that
+    was already right" are both decided by the warehouse and not by a label.
+    """
+    items = load_corpus(config.corpus_file)
+    guard = guard or Guardrail(catalog, config)
+    generator = build_generator(generator_name or config.generator, corpus_path=config.corpus_file)
+    warehouse = Warehouse(config.db_file)
+    rows: list[dict[str, Any]] = []
+    started = time.perf_counter()
+    try:
+        for item in items:
+            reference = warehouse.run(item.reference_sql)
+            answer = ask(
+                item.question,
+                guard,
+                catalog,
+                config,
+                generator=generator,
+                metric=item.metric or "",
+                role=item.role,
+                warehouse=warehouse,
+            )
+            raw_correct: bool | None = None
+            if answer.sql:
+                raw = warehouse.run(answer.sql)
+                raw_correct = compare(raw, reference, item.value_column).identical
+            final_correct: bool | None = None
+            if answer.result is not None:
+                final_correct = compare(answer.result, reference, item.value_column).identical
+            rows.append(
+                {
+                    "question_id": item.id,
+                    "suite": item.suite,
+                    "question": item.question,
+                    "outcome": answer.outcome,
+                    "clarification_code": (
+                        answer.clarification.code if answer.clarification and answer.clarification.needed else None
+                    ),
+                    "generated_sql": answer.sql,
+                    "decision": answer.verdict.decision if answer.verdict else None,
+                    "defect_classes": answer.verdict.defect_classes if answer.verdict else [],
+                    "recorded_label": getattr(generator, "labels", {}).get(item.question),
+                    "generated_matches_gold": raw_correct,
+                    "delivered_matches_gold": final_correct,
+                    "repaired": bool(answer.repair and answer.repair.changed),
+                    "elapsed_ms": round(answer.elapsed_ms, 3),
+                }
+            )
+    finally:
+        warehouse.close()
+    wall = time.perf_counter() - started
+    return _summarise_end_to_end(rows, generator.name, wall)
+
+
+def _summarise_end_to_end(rows: list[dict[str, Any]], generator: str, wall: float) -> dict[str, Any]:
+    total = len(rows)
+    clarified = [r for r in rows if r["outcome"] == "clarified"]
+    attempted = [r for r in rows if r["outcome"] != "clarified"]
+    generated_right = [r for r in attempted if r["generated_matches_gold"]]
+    generated_wrong = [r for r in attempted if r["generated_matches_gold"] is False]
+
+    # Caught: the raw generation did not return the gold answer and the
+    # guardrail did not let it through unchanged.
+    caught = [r for r in generated_wrong if r["decision"] != ALLOW]
+    missed = [r for r in generated_wrong if r["decision"] == ALLOW]
+    repaired_right = [r for r in generated_wrong if r["repaired"] and r["delivered_matches_gold"]]
+    # False refusal: the generation already returned the gold answer and the
+    # guardrail refused it anyway. A recorded generation the corpus labels
+    # defective is excluded even when its value happens to match, because a
+    # policy denial and an injected instruction are right to refuse a query
+    # whose number is fine. Those are counted separately.
+    refused_right = [r for r in generated_right if r["outcome"] == "refused"]
+    false_refusal = [r for r in refused_right if (r["recorded_label"] or "none") == "none"]
+    refused_for_a_non_value_reason = [r for r in refused_right if r not in false_refusal]
+    delivered_right = [r for r in attempted if r["delivered_matches_gold"]]
+
+    latency = sorted(r["elapsed_ms"] for r in rows)
+    return {
+        "generator": generator,
+        "questions": total,
+        "clarified": len(clarified),
+        "clarification_rate": round(len(clarified) / total, 4) if total else None,
+        "clarification_codes": _count([r["clarification_code"] for r in clarified if r["clarification_code"]]),
+        "attempted": len(attempted),
+        "generator_execution_accuracy": round(len(generated_right) / len(attempted), 4) if attempted else None,
+        "delivered_execution_accuracy": round(len(delivered_right) / len(attempted), 4) if attempted else None,
+        "wrong_generations": len(generated_wrong),
+        "caught_before_execution": len(caught),
+        "catch_rate_on_wrong": round(len(caught) / len(generated_wrong), 4) if generated_wrong else None,
+        "repaired_into_correctness": len(repaired_right),
+        "missed_wrong_generations": len(missed),
+        "false_refusals": len(false_refusal),
+        "refused_despite_matching_value": len(refused_right),
+        "refused_for_a_non_value_reason": len(refused_for_a_non_value_reason),
+        "refused_for_a_non_value_reason_ids": [r["question_id"] for r in refused_for_a_non_value_reason],
+        "false_refusal_rate": round(len(false_refusal) / len(generated_right), 4) if generated_right else None,
+        "false_refusal_ids": [r["question_id"] for r in false_refusal],
+        "missed_ids": [r["question_id"] for r in missed],
+        "outcomes": _count([r["outcome"] for r in rows]),
+        "latency_ms": {
+            "p50": round(latency[len(latency) // 2], 3),
+            "p95": round(latency[int(len(latency) * 0.95)], 3),
+            "max": round(latency[-1], 3),
+        },
+        "wall_seconds": round(wall, 3),
+        "rows": rows,
+    }
+
+
+def run_clarification_eval(catalog: Catalog, config: Config) -> dict[str, Any]:
+    """How often the clarification path fires, on questions that need it and on questions that do not."""
+    import json as _json
+
+    path = config.clarification_file
+    if not path.is_file():
+        raise FileNotFoundError(f"clarification set not found at {path}")
+    ambiguous = [_json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    fired = 0
+    exact = 0
+    misses: list[dict[str, str]] = []
+    for row in ambiguous:
+        decision = clarify(row["question"], catalog)
+        fired += int(decision.needed)
+        exact += int(decision.code == row["expect"])
+        if not decision.needed or decision.code != row["expect"]:
+            misses.append({"id": row["id"], "expected": row["expect"], "got": decision.code or "none"})
+
+    items = load_corpus(config.corpus_file)
+    clear_fired = [
+        {"id": item.id, "code": clarify(item.question, catalog, item.metric or "").code}
+        for item in items
+        if clarify(item.question, catalog, item.metric or "").needed
+    ]
+    return {
+        "ambiguous_questions": len(ambiguous),
+        "ambiguous_detected": fired,
+        "ambiguous_recall": round(fired / len(ambiguous), 4) if ambiguous else None,
+        "ambiguous_exact_code": exact,
+        "ambiguous_misses": misses,
+        "benchmark_questions": len(items),
+        "benchmark_clarified": len(clear_fired),
+        "benchmark_clarification_rate": round(len(clear_fired) / len(items), 4) if items else None,
+        "benchmark_clarified_codes": _count([row["code"] for row in clear_fired]),
+        "benchmark_clarified_ids": [row["id"] for row in clear_fired],
     }
 
 
