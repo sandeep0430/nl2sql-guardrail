@@ -162,6 +162,7 @@ class Catalog:
     policy: Policy
     glossary: tuple[GlossaryTerm, ...] = ()
     _join_index: dict[tuple[str, str, str, str], Join] = field(default_factory=dict, repr=False)
+    _suggest_index: tuple[tuple[str, str, str], ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         index: dict[tuple[str, str, str, str], Join] = {}
@@ -215,45 +216,74 @@ class Catalog:
         hits = [e for e in self.glossary if e.ambiguous and f" {e.term.lower()} " in lowered]
         return sorted(hits, key=lambda e: -len(e.term))
 
+    def _suggestion_index(self) -> tuple[tuple[str, str, str], ...]:
+        """(label, normalised text, kind) for every name a suggestion can offer.
+
+        Built once per catalog. Rebuilding it inside the search made the cost of
+        a single failed lookup scale with the whole warehouse.
+        """
+        if self._suggest_index:
+            return self._suggest_index
+        rows: list[tuple[str, str, str]] = []
+        for tbl in self.tables.values():
+            for col in tbl.columns:
+                rows.append((f"{tbl.name}.{col.name}", col.name.lower().replace("_", " "), "column"))
+        for entry in self.glossary:
+            for target in entry.maps_to:
+                rows.append((target, entry.term.lower().replace("_", " "), "glossary"))
+        self._suggest_index = tuple(rows)
+        return self._suggest_index
+
     def suggest_column(self, name: str, table: str | None = None, limit: int = 3) -> list[str]:
         """Nearest real columns to a name a generation invented.
 
-        Candidates are the columns of the named table first, then every column
-        in the contract, then glossary terms whose wording is close. Ordered by
-        difflib ratio, which is enough for the substitutions models actually
-        make: revenue for gross_amount, order_status for status, plurals and
-        underscore drift.
+        Candidates are every column in the contract plus every glossary term,
+        scored by difflib ratio with a bonus for the table the reference named
+        and for whole-word containment, which is the substitution models
+        actually make: order_status for status, revenue for gross_amount,
+        plurals and underscore drift.
+
+        One SequenceMatcher is reused with the invented name fixed as the second
+        sequence, and difflib's own cheap upper bounds reject a candidate before
+        the quadratic ratio runs. On a 160 table contract that is the difference
+        between a 34 ms suggestion and a sub-millisecond one; see
+        benchmark/results/README.md.
         """
         wanted = name.lower().replace("_", " ")
+        prefix = f"{table.lower()}." if table else None
+        matcher = SequenceMatcher()
+        matcher.set_seq2(wanted)
         scored: dict[str, float] = {}
-
-        def offer(label: str, text: str, bonus: float) -> None:
-            normalised = text.lower().replace("_", " ")
-            ratio = SequenceMatcher(None, wanted, normalised).ratio() + bonus
-            # A whole-word containment is worth more than character overlap:
-            # "order_status" against "status" is the substitution models make.
-            if normalised in wanted or wanted in normalised:
-                ratio += 0.35
-            if ratio > scored.get(label, 0.0):
-                scored[label] = ratio
-
-        for tbl in self.tables.values():
-            local = table is not None and tbl.name.lower() == table.lower()
-            for col in tbl.columns:
-                offer(f"{tbl.name}.{col.name}", col.name, 0.2 if local else 0.0)
-        for entry in self.glossary:
-            for target in entry.maps_to:
-                local = table is not None and target.lower().startswith(f"{table.lower()}.")
-                offer(target, entry.term, 0.2 if local else 0.05)
+        for label, normalised, kind in self._suggestion_index():
+            local = prefix is not None and label.lower().startswith(prefix)
+            bonus = (0.2 if local else 0.0) + (0.05 if kind == "glossary" and not local else 0.0)
+            contained = normalised in wanted or wanted in normalised
+            if contained:
+                bonus += 0.35
+            matcher.set_seq1(normalised)
+            # real_quick_ratio and quick_ratio are cheap upper bounds on ratio.
+            # If even the optimistic bound cannot reach the cut-off, skip the
+            # expensive comparison entirely.
+            if not contained and matcher.real_quick_ratio() + bonus < 0.5:
+                continue
+            if not contained and matcher.quick_ratio() + bonus < 0.5:
+                continue
+            score = matcher.ratio() + bonus
+            if score > scored.get(label, 0.0):
+                scored[label] = score
         ranked = sorted(scored.items(), key=lambda kv: (-kv[1], kv[0]))
         return [label for label, score in ranked[:limit] if score >= 0.5]
 
     def suggest_table(self, name: str, limit: int = 3) -> list[str]:
         wanted = name.lower().replace("_", " ")
-        scored = {
-            tbl.name: SequenceMatcher(None, wanted, tbl.name.lower().replace("_", " ")).ratio()
-            for tbl in self.tables.values()
-        }
+        matcher = SequenceMatcher()
+        matcher.set_seq2(wanted)
+        scored: dict[str, float] = {}
+        for tbl in self.tables.values():
+            matcher.set_seq1(tbl.name.lower().replace("_", " "))
+            if matcher.real_quick_ratio() < 0.5 or matcher.quick_ratio() < 0.5:
+                continue
+            scored[tbl.name] = matcher.ratio()
         ranked = sorted(scored.items(), key=lambda kv: (-kv[1], kv[0]))
         return [label for label, score in ranked[:limit] if score >= 0.5]
 

@@ -1,0 +1,1093 @@
+{
+  "generated_at_utc": "2026-07-31T00:49:33Z",
+  "conditions": {
+    "python": "3.11.15",
+    "platform": "Linux-6.18.5-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "cpu_count": 2,
+    "repeats_per_scale": 60,
+    "queries_per_repeat": 4,
+    "warehouse_rows_orders": 40000,
+    "note": "The benchmark container is shared with other builds and variance was not controlled for. Treat the absolute milliseconds as an order of magnitude and the ratios between scales as the result."
+  },
+  "workload": [
+    {
+      "name": "clean_two_table",
+      "question": "What was net revenue by customer segment in 2024?",
+      "metric": "net_revenue"
+    },
+    {
+      "name": "fanout_three_table",
+      "question": "What was net revenue by region in 2024?",
+      "metric": "net_revenue"
+    },
+    {
+      "name": "hallucinated_column",
+      "question": "What was net revenue by region in 2024?",
+      "metric": "net_revenue"
+    },
+    {
+      "name": "cte_five_table",
+      "question": "What was net revenue by region in 2024, with line counts?",
+      "metric": "net_revenue"
+    }
+  ],
+  "scales": [
+    {
+      "label": "10 tables (shipped contract)",
+      "tables_in_contract": 10,
+      "joins_in_contract": 10,
+      "columns_in_contract": 74,
+      "per_check": {
+        "grounding": {
+          "n": 240,
+          "mean_ms": 0.2907,
+          "p50_ms": 0.0192,
+          "p95_ms": 1.09,
+          "p99_ms": 1.9382,
+          "max_ms": 2.0602
+        },
+        "policy": {
+          "n": 240,
+          "mean_ms": 0.2213,
+          "p50_ms": 0.1638,
+          "p95_ms": 0.3999,
+          "p99_ms": 0.6684,
+          "max_ms": 0.7167
+        },
+        "fanout": {
+          "n": 240,
+          "mean_ms": 0.0253,
+          "p50_ms": 0.0167,
+          "p95_ms": 0.0721,
+          "p99_ms": 0.0919,
+          "max_ms": 0.1164
+        },
+        "metric": {
+          "n": 240,
+          "mean_ms": 1.5292,
+          "p50_ms": 1.0335,
+          "p95_ms": 2.9975,
+          "p99_ms": 4.5032,
+          "max_ms": 4.8424
+        },
+        "cost": {
+          "n": 240,
+          "mean_ms": 0.7667,
+          "p50_ms": 0.4913,
+          "p95_ms": 1.6718,
+          "p99_ms": 2.9673,
+          "max_ms": 3.1407
+        },
+        "correctness": {
+          "n": 240,
+          "mean_ms": 0.2229,
+          "p50_ms": 0.1911,
+          "p95_ms": 0.4031,
+          "p99_ms": 0.6175,
+          "max_ms": 0.6672
+        },
+        "parse_and_model": {
+          "n": 240,
+          "mean_ms": 3.386,
+          "p50_ms": 2.5187,
+          "p95_ms": 6.5496,
+          "p99_ms": 10.069,
+          "max_ms": 21.4944
+        },
+        "total_validation": {
+          "n": 240,
+          "mean_ms": 6.4663,
+          "p50_ms": 4.5597,
+          "p95_ms": 11.7892,
+          "p99_ms": 18.855,
+          "max_ms": 23.7737
+        }
+      },
+      "per_query": {
+        "clean_two_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 2.3667,
+            "p50_ms": 2.1111,
+            "p95_ms": 3.5897,
+            "p99_ms": 3.7813,
+            "max_ms": 3.7813
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0116,
+            "p50_ms": 0.0103,
+            "p95_ms": 0.0175,
+            "p99_ms": 0.0229,
+            "max_ms": 0.0229
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.1849,
+            "p50_ms": 0.1558,
+            "p95_ms": 0.3131,
+            "p99_ms": 0.3502,
+            "max_ms": 0.3502
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0126,
+            "p50_ms": 0.0111,
+            "p95_ms": 0.0194,
+            "p99_ms": 0.0285,
+            "max_ms": 0.0285
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 1.1114,
+            "p50_ms": 1.0124,
+            "p95_ms": 1.7113,
+            "p99_ms": 1.8398,
+            "max_ms": 1.8398
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.4628,
+            "p50_ms": 0.4207,
+            "p95_ms": 0.7878,
+            "p99_ms": 0.8285,
+            "max_ms": 0.8285
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.1968,
+            "p50_ms": 0.1723,
+            "p95_ms": 0.3369,
+            "p99_ms": 0.4347,
+            "max_ms": 0.4347
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 4.3811,
+            "p50_ms": 3.9755,
+            "p95_ms": 6.83,
+            "p99_ms": 7.0062,
+            "max_ms": 7.0062
+          }
+        },
+        "cte_five_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 6.3149,
+            "p50_ms": 5.87,
+            "p95_ms": 9.9891,
+            "p99_ms": 11.2511,
+            "max_ms": 11.2511
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0257,
+            "p50_ms": 0.0221,
+            "p95_ms": 0.0471,
+            "p99_ms": 0.0501,
+            "max_ms": 0.0501
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.3814,
+            "p50_ms": 0.3414,
+            "p95_ms": 0.6684,
+            "p99_ms": 0.7167,
+            "max_ms": 0.7167
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.023,
+            "p50_ms": 0.018,
+            "p95_ms": 0.0504,
+            "p99_ms": 0.0943,
+            "max_ms": 0.0943
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 2.8954,
+            "p50_ms": 2.7161,
+            "p95_ms": 4.5032,
+            "p99_ms": 4.8424,
+            "max_ms": 4.8424
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 1.6869,
+            "p50_ms": 1.5267,
+            "p95_ms": 2.9673,
+            "p99_ms": 3.1407,
+            "max_ms": 3.1407
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.3529,
+            "p50_ms": 0.3116,
+            "p95_ms": 0.6175,
+            "p99_ms": 0.6672,
+            "max_ms": 0.6672
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 11.7016,
+            "p50_ms": 10.8996,
+            "p95_ms": 18.8519,
+            "p99_ms": 20.6903,
+            "max_ms": 20.6903
+          }
+        },
+        "fanout_three_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 3.0711,
+            "p50_ms": 2.5787,
+            "p95_ms": 4.3839,
+            "p99_ms": 21.4944,
+            "max_ms": 21.4944
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0106,
+            "p50_ms": 0.0099,
+            "p95_ms": 0.0158,
+            "p99_ms": 0.018,
+            "max_ms": 0.018
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.1807,
+            "p50_ms": 0.162,
+            "p95_ms": 0.3144,
+            "p99_ms": 0.3538,
+            "max_ms": 0.3538
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0548,
+            "p50_ms": 0.0479,
+            "p95_ms": 0.0895,
+            "p99_ms": 0.1164,
+            "max_ms": 0.1164
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 1.0832,
+            "p50_ms": 1.0092,
+            "p95_ms": 1.7507,
+            "p99_ms": 1.7541,
+            "max_ms": 1.7541
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.5595,
+            "p50_ms": 0.5143,
+            "p95_ms": 0.9633,
+            "p99_ms": 1.0147,
+            "max_ms": 1.0147
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.2187,
+            "p50_ms": 0.1951,
+            "p95_ms": 0.3743,
+            "p99_ms": 0.3993,
+            "max_ms": 0.3993
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 5.1997,
+            "p50_ms": 4.5706,
+            "p95_ms": 7.8334,
+            "p99_ms": 23.7737,
+            "max_ms": 23.7737
+          }
+        },
+        "hallucinated_column": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 1.7914,
+            "p50_ms": 1.6159,
+            "p95_ms": 2.735,
+            "p99_ms": 3.6693,
+            "max_ms": 3.6693
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 1.1151,
+            "p50_ms": 1.0272,
+            "p95_ms": 1.9382,
+            "p99_ms": 2.0602,
+            "max_ms": 2.0602
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.138,
+            "p50_ms": 0.1232,
+            "p95_ms": 0.2428,
+            "p99_ms": 0.2554,
+            "max_ms": 0.2554
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0108,
+            "p50_ms": 0.0096,
+            "p95_ms": 0.0178,
+            "p99_ms": 0.0246,
+            "max_ms": 0.0246
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 1.0266,
+            "p50_ms": 0.9788,
+            "p95_ms": 1.6111,
+            "p99_ms": 1.641,
+            "max_ms": 1.641
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.3575,
+            "p50_ms": 0.3194,
+            "p95_ms": 0.6162,
+            "p99_ms": 0.6679,
+            "max_ms": 0.6679
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.1232,
+            "p50_ms": 0.1097,
+            "p95_ms": 0.2032,
+            "p99_ms": 0.2204,
+            "max_ms": 0.2204
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 4.5826,
+            "p50_ms": 4.2317,
+            "p95_ms": 7.4923,
+            "p99_ms": 8.0683,
+            "max_ms": 8.0683
+          }
+        }
+      }
+    },
+    {
+      "label": "40 tables",
+      "tables_in_contract": 40,
+      "joins_in_contract": 40,
+      "columns_in_contract": 314,
+      "per_check": {
+        "grounding": {
+          "n": 240,
+          "mean_ms": 0.6831,
+          "p50_ms": 0.019,
+          "p95_ms": 2.727,
+          "p99_ms": 3.4046,
+          "max_ms": 3.7933
+        },
+        "policy": {
+          "n": 240,
+          "mean_ms": 0.2009,
+          "p50_ms": 0.1558,
+          "p95_ms": 0.3787,
+          "p99_ms": 0.4317,
+          "max_ms": 0.5675
+        },
+        "fanout": {
+          "n": 240,
+          "mean_ms": 0.0234,
+          "p50_ms": 0.0161,
+          "p95_ms": 0.0525,
+          "p99_ms": 0.1033,
+          "max_ms": 0.1239
+        },
+        "metric": {
+          "n": 240,
+          "mean_ms": 1.4097,
+          "p50_ms": 0.9913,
+          "p95_ms": 2.7487,
+          "p99_ms": 2.8502,
+          "max_ms": 3.9556
+        },
+        "cost": {
+          "n": 240,
+          "mean_ms": 0.6921,
+          "p50_ms": 0.4736,
+          "p95_ms": 1.5419,
+          "p99_ms": 1.6567,
+          "max_ms": 2.2679
+        },
+        "correctness": {
+          "n": 240,
+          "mean_ms": 0.2019,
+          "p50_ms": 0.1824,
+          "p95_ms": 0.3375,
+          "p99_ms": 0.458,
+          "max_ms": 0.5821
+        },
+        "parse_and_model": {
+          "n": 240,
+          "mean_ms": 3.1226,
+          "p50_ms": 2.4113,
+          "p95_ms": 6.1429,
+          "p99_ms": 7.3738,
+          "max_ms": 26.1342
+        },
+        "total_validation": {
+          "n": 240,
+          "mean_ms": 6.3545,
+          "p50_ms": 5.4788,
+          "p95_ms": 11.1338,
+          "p99_ms": 13.278,
+          "max_ms": 31.1902
+        }
+      },
+      "per_query": {
+        "clean_two_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 2.1427,
+            "p50_ms": 2.0358,
+            "p95_ms": 2.8156,
+            "p99_ms": 3.461,
+            "max_ms": 3.461
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0101,
+            "p50_ms": 0.0098,
+            "p95_ms": 0.014,
+            "p99_ms": 0.0156,
+            "max_ms": 0.0156
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.1553,
+            "p50_ms": 0.1451,
+            "p95_ms": 0.2723,
+            "p99_ms": 0.3348,
+            "max_ms": 0.3348
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0112,
+            "p50_ms": 0.0102,
+            "p95_ms": 0.0179,
+            "p99_ms": 0.0409,
+            "max_ms": 0.0409
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 1.0201,
+            "p50_ms": 0.971,
+            "p95_ms": 1.412,
+            "p99_ms": 1.5246,
+            "max_ms": 1.5246
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.4245,
+            "p50_ms": 0.4122,
+            "p95_ms": 0.6068,
+            "p99_ms": 0.7352,
+            "max_ms": 0.7352
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.1779,
+            "p50_ms": 0.1679,
+            "p95_ms": 0.2382,
+            "p99_ms": 0.2547,
+            "max_ms": 0.2547
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 3.9691,
+            "p50_ms": 3.8076,
+            "p95_ms": 5.2723,
+            "p99_ms": 5.8867,
+            "max_ms": 5.8867
+          }
+        },
+        "cte_five_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 6.1575,
+            "p50_ms": 5.6307,
+            "p95_ms": 7.3738,
+            "p99_ms": 26.1342,
+            "max_ms": 26.1342
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0233,
+            "p50_ms": 0.021,
+            "p95_ms": 0.0289,
+            "p99_ms": 0.0946,
+            "max_ms": 0.0946
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.3498,
+            "p50_ms": 0.3363,
+            "p95_ms": 0.4317,
+            "p99_ms": 0.5675,
+            "max_ms": 0.5675
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0193,
+            "p50_ms": 0.0175,
+            "p95_ms": 0.0228,
+            "p99_ms": 0.1033,
+            "max_ms": 0.1033
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 2.642,
+            "p50_ms": 2.6161,
+            "p95_ms": 2.8502,
+            "p99_ms": 3.9556,
+            "max_ms": 3.9556
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 1.5042,
+            "p50_ms": 1.4906,
+            "p95_ms": 1.6567,
+            "p99_ms": 2.2679,
+            "max_ms": 2.2679
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.3242,
+            "p50_ms": 0.314,
+            "p95_ms": 0.458,
+            "p99_ms": 0.5821,
+            "max_ms": 0.5821
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 11.0385,
+            "p50_ms": 10.5901,
+            "p95_ms": 13.278,
+            "p99_ms": 31.1902,
+            "max_ms": 31.1902
+          }
+        },
+        "fanout_three_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 2.514,
+            "p50_ms": 2.4869,
+            "p95_ms": 2.7984,
+            "p99_ms": 3.2291,
+            "max_ms": 3.2291
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0105,
+            "p50_ms": 0.0095,
+            "p95_ms": 0.0147,
+            "p99_ms": 0.0352,
+            "max_ms": 0.0352
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.1667,
+            "p50_ms": 0.1602,
+            "p95_ms": 0.2196,
+            "p99_ms": 0.2558,
+            "max_ms": 0.2558
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0525,
+            "p50_ms": 0.0486,
+            "p95_ms": 0.0793,
+            "p99_ms": 0.1239,
+            "max_ms": 0.1239
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 0.9937,
+            "p50_ms": 0.9702,
+            "p95_ms": 1.1618,
+            "p99_ms": 1.3181,
+            "max_ms": 1.3181
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.5138,
+            "p50_ms": 0.5019,
+            "p95_ms": 0.6241,
+            "p99_ms": 0.6978,
+            "max_ms": 0.6978
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.1945,
+            "p50_ms": 0.1875,
+            "p95_ms": 0.2462,
+            "p99_ms": 0.3537,
+            "max_ms": 0.3537
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 4.4632,
+            "p50_ms": 4.4283,
+            "p95_ms": 4.9947,
+            "p99_ms": 5.2459,
+            "max_ms": 5.2459
+          }
+        },
+        "hallucinated_column": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 1.676,
+            "p50_ms": 1.5867,
+            "p95_ms": 2.338,
+            "p99_ms": 2.9222,
+            "max_ms": 2.9222
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 2.6887,
+            "p50_ms": 2.6236,
+            "p95_ms": 3.4046,
+            "p99_ms": 3.7933,
+            "max_ms": 3.7933
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.1317,
+            "p50_ms": 0.1251,
+            "p95_ms": 0.1875,
+            "p99_ms": 0.2314,
+            "max_ms": 0.2314
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0106,
+            "p50_ms": 0.0098,
+            "p95_ms": 0.0148,
+            "p99_ms": 0.0185,
+            "max_ms": 0.0185
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 0.9832,
+            "p50_ms": 0.9441,
+            "p95_ms": 1.2671,
+            "p99_ms": 1.5965,
+            "max_ms": 1.5965
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.326,
+            "p50_ms": 0.3169,
+            "p95_ms": 0.3867,
+            "p99_ms": 0.4809,
+            "max_ms": 0.4809
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.111,
+            "p50_ms": 0.1078,
+            "p95_ms": 0.1364,
+            "p99_ms": 0.1684,
+            "max_ms": 0.1684
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 5.9471,
+            "p50_ms": 5.8048,
+            "p95_ms": 7.3558,
+            "p99_ms": 8.1285,
+            "max_ms": 8.1285
+          }
+        }
+      }
+    },
+    {
+      "label": "160 tables",
+      "tables_in_contract": 160,
+      "joins_in_contract": 160,
+      "columns_in_contract": 1274,
+      "per_check": {
+        "grounding": {
+          "n": 240,
+          "mean_ms": 2.3245,
+          "p50_ms": 0.0209,
+          "p95_ms": 9.5711,
+          "p99_ms": 11.3315,
+          "max_ms": 12.1941
+        },
+        "policy": {
+          "n": 240,
+          "mean_ms": 0.2293,
+          "p50_ms": 0.1798,
+          "p95_ms": 0.4306,
+          "p99_ms": 0.6157,
+          "max_ms": 0.675
+        },
+        "fanout": {
+          "n": 240,
+          "mean_ms": 0.0269,
+          "p50_ms": 0.0191,
+          "p95_ms": 0.0583,
+          "p99_ms": 0.0897,
+          "max_ms": 0.1618
+        },
+        "metric": {
+          "n": 240,
+          "mean_ms": 1.5379,
+          "p50_ms": 1.0638,
+          "p95_ms": 3.4357,
+          "p99_ms": 3.9512,
+          "max_ms": 4.7094
+        },
+        "cost": {
+          "n": 240,
+          "mean_ms": 0.7317,
+          "p50_ms": 0.4657,
+          "p95_ms": 1.6047,
+          "p99_ms": 2.6269,
+          "max_ms": 3.0046
+        },
+        "correctness": {
+          "n": 240,
+          "mean_ms": 0.2133,
+          "p50_ms": 0.1877,
+          "p95_ms": 0.3833,
+          "p99_ms": 0.509,
+          "max_ms": 0.6403
+        },
+        "parse_and_model": {
+          "n": 240,
+          "mean_ms": 3.2325,
+          "p50_ms": 2.4241,
+          "p95_ms": 6.4051,
+          "p99_ms": 7.8014,
+          "max_ms": 27.8973
+        },
+        "total_validation": {
+          "n": 240,
+          "mean_ms": 8.3221,
+          "p50_ms": 10.1969,
+          "p95_ms": 13.8726,
+          "p99_ms": 16.8388,
+          "max_ms": 32.7832
+        }
+      },
+      "per_query": {
+        "clean_two_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 2.1944,
+            "p50_ms": 2.0872,
+            "p95_ms": 3.0816,
+            "p99_ms": 3.415,
+            "max_ms": 3.415
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0118,
+            "p50_ms": 0.0114,
+            "p95_ms": 0.0162,
+            "p99_ms": 0.0176,
+            "max_ms": 0.0176
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.1684,
+            "p50_ms": 0.1521,
+            "p95_ms": 0.262,
+            "p99_ms": 0.3838,
+            "max_ms": 0.3838
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0144,
+            "p50_ms": 0.0124,
+            "p95_ms": 0.02,
+            "p99_ms": 0.0897,
+            "max_ms": 0.0897
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 1.0282,
+            "p50_ms": 0.9739,
+            "p95_ms": 1.4797,
+            "p99_ms": 1.8687,
+            "max_ms": 1.8687
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.4236,
+            "p50_ms": 0.4119,
+            "p95_ms": 0.508,
+            "p99_ms": 0.7959,
+            "max_ms": 0.7959
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.1884,
+            "p50_ms": 0.1725,
+            "p95_ms": 0.2926,
+            "p99_ms": 0.3279,
+            "max_ms": 0.3279
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 4.0652,
+            "p50_ms": 3.8958,
+            "p95_ms": 5.4801,
+            "p99_ms": 6.5704,
+            "max_ms": 6.5704
+          }
+        },
+        "cte_five_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 6.3934,
+            "p50_ms": 5.9081,
+            "p95_ms": 7.8014,
+            "p99_ms": 27.8973,
+            "max_ms": 27.8973
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0258,
+            "p50_ms": 0.0242,
+            "p95_ms": 0.0366,
+            "p99_ms": 0.0413,
+            "max_ms": 0.0413
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.3837,
+            "p50_ms": 0.3458,
+            "p95_ms": 0.6157,
+            "p99_ms": 0.675,
+            "max_ms": 0.675
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0226,
+            "p50_ms": 0.0206,
+            "p95_ms": 0.03,
+            "p99_ms": 0.0593,
+            "max_ms": 0.0593
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 2.9294,
+            "p50_ms": 2.7262,
+            "p95_ms": 3.9512,
+            "p99_ms": 4.7094,
+            "max_ms": 4.7094
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 1.6282,
+            "p50_ms": 1.5143,
+            "p95_ms": 2.6269,
+            "p99_ms": 3.0046,
+            "max_ms": 3.0046
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.335,
+            "p50_ms": 0.31,
+            "p95_ms": 0.509,
+            "p99_ms": 0.6403,
+            "max_ms": 0.6403
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 11.7433,
+            "p50_ms": 11.0767,
+            "p95_ms": 15.1624,
+            "p99_ms": 32.7832,
+            "max_ms": 32.7832
+          }
+        },
+        "fanout_three_table": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 2.6994,
+            "p50_ms": 2.5421,
+            "p95_ms": 3.6203,
+            "p99_ms": 4.8706,
+            "max_ms": 4.8706
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 0.0115,
+            "p50_ms": 0.011,
+            "p95_ms": 0.0166,
+            "p99_ms": 0.0259,
+            "max_ms": 0.0259
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.1818,
+            "p50_ms": 0.1647,
+            "p95_ms": 0.2831,
+            "p99_ms": 0.3307,
+            "max_ms": 0.3307
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.056,
+            "p50_ms": 0.05,
+            "p95_ms": 0.0811,
+            "p99_ms": 0.1618,
+            "max_ms": 0.1618
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 1.0338,
+            "p50_ms": 0.9897,
+            "p95_ms": 1.5769,
+            "p99_ms": 1.6452,
+            "max_ms": 1.6452
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.5169,
+            "p50_ms": 0.5015,
+            "p95_ms": 0.6155,
+            "p99_ms": 0.9678,
+            "max_ms": 0.9678
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.2109,
+            "p50_ms": 0.199,
+            "p95_ms": 0.3755,
+            "p99_ms": 0.3901,
+            "max_ms": 0.3901
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 4.7309,
+            "p50_ms": 4.4892,
+            "p95_ms": 5.9078,
+            "p99_ms": 7.8493,
+            "max_ms": 7.8493
+          }
+        },
+        "hallucinated_column": {
+          "parse_and_model": {
+            "n": 60,
+            "mean_ms": 1.6426,
+            "p50_ms": 1.5737,
+            "p95_ms": 2.2393,
+            "p99_ms": 2.8061,
+            "max_ms": 2.8061
+          },
+          "grounding": {
+            "n": 60,
+            "mean_ms": 9.2489,
+            "p50_ms": 8.9724,
+            "p95_ms": 11.3315,
+            "p99_ms": 12.1941,
+            "max_ms": 12.1941
+          },
+          "policy": {
+            "n": 60,
+            "mean_ms": 0.1835,
+            "p50_ms": 0.1767,
+            "p95_ms": 0.2663,
+            "p99_ms": 0.3026,
+            "max_ms": 0.3026
+          },
+          "fanout": {
+            "n": 60,
+            "mean_ms": 0.0146,
+            "p50_ms": 0.0142,
+            "p95_ms": 0.0199,
+            "p99_ms": 0.025,
+            "max_ms": 0.025
+          },
+          "metric": {
+            "n": 60,
+            "mean_ms": 1.1601,
+            "p50_ms": 1.0923,
+            "p95_ms": 1.4162,
+            "p99_ms": 3.3046,
+            "max_ms": 3.3046
+          },
+          "cost": {
+            "n": 60,
+            "mean_ms": 0.3582,
+            "p50_ms": 0.3461,
+            "p95_ms": 0.4641,
+            "p99_ms": 0.6076,
+            "max_ms": 0.6076
+          },
+          "correctness": {
+            "n": 60,
+            "mean_ms": 0.119,
+            "p50_ms": 0.1108,
+            "p95_ms": 0.1923,
+            "p99_ms": 0.1983,
+            "max_ms": 0.1983
+          },
+          "total_validation": {
+            "n": 60,
+            "mean_ms": 12.7492,
+            "p50_ms": 12.3692,
+            "p95_ms": 15.2709,
+            "p99_ms": 18.0758,
+            "max_ms": 18.0758
+          }
+        }
+      }
+    }
+  ],
+  "execution": {
+    "per_query": {
+      "clean_two_table": {
+        "n": 15,
+        "mean_ms": 3.8128,
+        "p50_ms": 3.8472,
+        "p95_ms": 4.0163,
+        "p99_ms": 4.0163,
+        "max_ms": 4.0163
+      },
+      "cte_five_table": {
+        "n": 15,
+        "mean_ms": 12.5818,
+        "p50_ms": 12.6214,
+        "p95_ms": 15.6375,
+        "p99_ms": 15.6375,
+        "max_ms": 15.6375
+      },
+      "fanout_three_table": {
+        "n": 15,
+        "mean_ms": 7.2094,
+        "p50_ms": 7.2237,
+        "p95_ms": 7.4645,
+        "p99_ms": 7.4645,
+        "max_ms": 7.4645
+      }
+    },
+    "overall": {
+      "n": 45,
+      "mean_ms": 7.868,
+      "p50_ms": 7.2237,
+      "p95_ms": 13.2532,
+      "p99_ms": 15.6375,
+      "max_ms": 15.6375
+    }
+  },
+  "overhead": {
+    "validation_p50_ms": 4.5597,
+    "execution_p50_ms": 7.2237,
+    "overhead_percent_of_query_time": 63.12,
+    "note": "Execution is against the local 40k order sample. The contract describes a 48.2 million row production table, so the denominator in production is far larger and this percentage is an upper bound."
+  }
+}
