@@ -95,6 +95,10 @@ class Q:
     complexity: str = "simple"
     value_column: str | None = None
     role: str = "analyst"
+    # "core" is the defect detection corpus. "false_refusal" is the set of
+    # correct queries written in ways that walk into a rule; it is reported
+    # separately because it measures the cost of the guardrail, not its benefit.
+    suite: str = "core"
 
     def render(self) -> dict:
         reference = _tidy(self.sql)
@@ -103,6 +107,7 @@ class Q:
             "question": self.question,
             "metric": self.metric,
             "complexity": self.complexity,
+            "suite": self.suite,
             "role": self.role,
             "value_column": self.value_column,
             "reference_sql": reference,
@@ -116,9 +121,10 @@ def _tidy(sql: str) -> str:
 
 
 def build() -> list[Q]:
+    from corpus_hard_negatives import HARD_NEGATIVES  # noqa: PLC0415
     from corpus_questions import QUESTIONS  # noqa: PLC0415
 
-    return QUESTIONS
+    return [*QUESTIONS, *HARD_NEGATIVES]
 
 
 def main() -> int:
@@ -140,7 +146,9 @@ def main() -> int:
     for record in records:
         for cand in record["candidates"]:
             by_defect[cand["defect"]] = by_defect.get(cand["defect"], 0) + 1
+    hard = sum(1 for r in records if r["suite"] == "false_refusal")
     print(f"wrote {OUT.relative_to(ROOT)}: {len(records)} questions, {total} candidates, {clean} labelled correct")
+    print(f"  of which {hard} questions are the false refusal set (all candidates correct by construction)")
     for defect, count in sorted(by_defect.items(), key=lambda kv: (-kv[1], kv[0])):
         print(f"  {defect:28s} {count}")
     return 0

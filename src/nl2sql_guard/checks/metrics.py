@@ -95,9 +95,40 @@ def _query_signatures(ctx: CheckContext) -> list[tuple[Signature, str]]:
         for proj in other.select.expressions:
             target = proj.this if isinstance(proj, exp.Alias) else proj
             for node in [target, *target.find_all(exp.AggFunc)]:
-                sig = expression_signature(node.sql())
-                if sig is not None and all(sig != seen for seen, _ in out):
-                    out.append((sig, node.sql()))
+                for candidate in [node, *_conditional_slices(node)]:
+                    sig = expression_signature(candidate.sql())
+                    if sig is not None and all(sig != seen for seen, _ in out):
+                        out.append((sig, candidate.sql()))
+    return out
+
+
+def _conditional_slices(node: exp.Expression) -> list[exp.Expression]:
+    """Aggregates of a CASE, rewritten as the aggregate of each branch result.
+
+    SUM(CASE WHEN channel = 'online' THEN gross - discount ELSE 0 END) is the
+    certified net revenue expression restricted to a segment, which is what
+    every pivot in every dashboard looks like. Reporting it as an improvised
+    metric was the check calling the standard form of a segment split wrong.
+    The branch conditions are not part of the signature: this rule decides
+    whether the arithmetic is the certified arithmetic, and the required filter
+    rule decides separately whether the metric's own filters are applied.
+    """
+    if not isinstance(node, exp.AggFunc):
+        return []
+    arg = node.this
+    if not isinstance(arg, exp.Case):
+        return []
+    results = [branch.args["true"] for branch in arg.args.get("ifs") or [] if branch.args.get("true")]
+    default = arg.args.get("default")
+    if default is not None:
+        results.append(default)
+    out: list[exp.Expression] = []
+    for result in results:
+        if isinstance(result, exp.Literal | exp.Null):
+            continue
+        clone = node.copy()
+        clone.set("this", result.copy())
+        out.append(clone)
     return out
 
 

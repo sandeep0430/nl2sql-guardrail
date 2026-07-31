@@ -27,6 +27,9 @@ class CorpusItem:
     question: str
     metric: str | None
     complexity: str
+    # "core" measures detection. "false_refusal" is the set of correct queries
+    # written in ways that walk into a rule.
+    suite: str
     role: str
     value_column: str | None
     reference_sql: str
@@ -50,6 +53,7 @@ def load_corpus(path: Path) -> list[CorpusItem]:
                 question=raw["question"],
                 metric=raw.get("metric"),
                 complexity=raw.get("complexity", "simple"),
+                suite=raw.get("suite", "core"),
                 role=raw.get("role", "analyst"),
                 value_column=raw.get("value_column"),
                 reference_sql=raw["reference_sql"],

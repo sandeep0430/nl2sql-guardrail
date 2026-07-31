@@ -49,6 +49,7 @@ class CandidateOutcome:
     question_id: str
     question: str
     complexity: str
+    suite: str
     metric: str | None
     role: str
     label: str
@@ -115,6 +116,7 @@ def run_evaluation(
                     question_id=item.id,
                     question=item.question,
                     complexity=item.complexity,
+                    suite=item.suite,
                     metric=item.metric,
                     role=role,
                     label=candidate.defect,
@@ -260,6 +262,11 @@ def _summarise(
             "recall": round(tp / (tp + fn), 4) if (tp + fn) else None,
             "false_positive_rate": round(fp / len(correct), 4) if correct else None,
         },
+        # The cost of the guardrail, reported on its own because it is the
+        # number that decides whether anyone leaves it switched on. The
+        # false_refusal suite is the harder half: correct SQL written in the
+        # shapes that walk into a rule.
+        "false_refusal": _false_refusal(correct),
         "block_decision": {
             "defective_blocked": blocked_defective,
             "defective_blocked_rate": round(blocked_defective / len(defective), 4) if defective else None,
@@ -325,6 +332,31 @@ def _summarise(
         },
         "wall_seconds": round(wall_seconds, 3),
         "outcomes": [asdict(o) for o in outcomes],
+    }
+
+
+def _false_refusal(correct: list[CandidateOutcome]) -> dict[str, Any]:
+    """Refusal statistics over the candidates the corpus labels correct."""
+
+    def slice_for(name: str | None) -> dict[str, Any]:
+        rows = correct if name is None else [o for o in correct if o.suite == name]
+        blocked = [o for o in rows if o.decision == BLOCK]
+        flagged = [o for o in rows if o.flagged]
+        return {
+            "candidates": len(rows),
+            "blocked": len(blocked),
+            "flagged_including_review": len(flagged),
+            "false_refusal_rate": round(len(blocked) / len(rows), 4) if rows else None,
+            "flag_rate": round(len(flagged) / len(rows), 4) if rows else None,
+            "refused_ids": sorted(o.candidate_id for o in blocked),
+            "flagged_ids": sorted(o.candidate_id for o in flagged),
+            "rules_fired": _count([c for o in flagged for c in o.defect_classes]),
+        }
+
+    return {
+        "overall": slice_for(None),
+        "core_suite": slice_for("core"),
+        "false_refusal_suite": slice_for("false_refusal"),
     }
 
 

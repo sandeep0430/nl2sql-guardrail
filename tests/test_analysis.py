@@ -47,8 +47,12 @@ def test_preaggregated_subquery_is_not_a_fanout(catalog):
         "ON i.order_id = o.order_id",
         catalog,
     )
-    assert analysis.main.joins[0].cardinality == "many_to_one"
+    # Both sides are unique on order_id, so one row meets one row and neither
+    # side is repeated. This is the shape the repairer emits for a fan-out, and
+    # calling it many_to_one reported the standard fix as the defect.
+    assert analysis.main.joins[0].cardinality == "one_to_one"
     assert not analysis.main.sources["o"].multiplied
+    assert not analysis.main.sources["i"].duplicated
 
 
 def test_single_row_subquery_join_is_not_a_cartesian_product(catalog):
@@ -94,7 +98,7 @@ def test_cte_bodies_are_separate_scopes(catalog):
         catalog,
     )
     assert [s.name for s in analysis.scopes] == ["cte:items", "main"]
-    assert analysis.main.joins[0].cardinality == "many_to_one"
+    assert analysis.main.joins[0].cardinality == "one_to_one"
 
 
 def test_count_star_is_not_a_select_star(catalog):
@@ -124,13 +128,26 @@ def test_boolean_required_filter(catalog):
     assert required_filter_satisfied(analysis, "fct_orders", "is_test", True)
 
 
-def test_outer_join_on_clause_does_not_satisfy_a_required_filter(catalog):
-    analysis = analyse(
+def test_outer_join_on_clause_filters_only_its_own_side(catalog):
+    """A conjunct reading only the nullable side removes those rows from the match.
+
+    That is how a date spine query applies a metric's filters, so it counts. A
+    conjunct that also reads the preserved side is a match condition, not a
+    filter, and does not.
+    """
+    filtering = analyse(
         "SELECT 1 FROM dim_store s LEFT JOIN fct_orders o ON o.store_id = s.store_id "
         "AND o.status <> 'cancelled'",
         catalog,
     )
-    assert not required_filter_satisfied(analysis, "fct_orders", "status", "cancelled")
+    assert required_filter_satisfied(filtering, "fct_orders", "status", "cancelled")
+
+    matching = analyse(
+        "SELECT 1 FROM dim_store s LEFT JOIN fct_orders o ON o.store_id = s.store_id "
+        "AND o.status <> s.channel",
+        catalog,
+    )
+    assert not required_filter_satisfied(matching, "fct_orders", "status", "cancelled")
 
 
 def test_unparseable_sql_raises(catalog):

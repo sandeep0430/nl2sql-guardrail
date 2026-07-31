@@ -411,7 +411,18 @@ def _build_scope(name: str, select: exp.Select, cte_grains: CteIndex, catalog: C
             if other is None:
                 continue
             left_alias, left_table = other.alias, other.table
-            if r_col.name.lower() in {k.lower() for k in right.unique_keys}:
+            right_unique = r_col.name.lower() in {k.lower() for k in right.unique_keys}
+            left_unique = bool(other.unique_keys) and l_col.name.lower() in {
+                k.lower() for k in other.unique_keys
+            }
+            # Both sides unique on the key: one row meets one row. This is the
+            # shape of a correctly pre-aggregated CTE joined back to the fact,
+            # and calling it many_to_one would report the standard fix for a
+            # fan-out as a fan-out.
+            if right_unique and left_unique:
+                cardinality = "one_to_one"
+                break
+            if right_unique:
                 cardinality = "many_to_one"
                 break
             if other.table and right.table:
@@ -419,7 +430,7 @@ def _build_scope(name: str, select: exp.Select, cte_grains: CteIndex, catalog: C
                 if declared is not None:
                     cardinality = declared.cardinality
                     break
-            if other.unique_keys and l_col.name.lower() in {k.lower() for k in other.unique_keys}:
+            if left_unique:
                 cardinality = "one_to_many"
                 break
 
@@ -455,20 +466,32 @@ def _build_scope(name: str, select: exp.Select, cte_grains: CteIndex, catalog: C
     if having is not None:
         scope.predicates.extend(_conjuncts(having.this if hasattr(having, "this") else having))
     # An inner join's ON clause filters exactly like a WHERE clause, so a
-    # required metric filter parked there still counts. An outer join's does
-    # not, and is deliberately excluded.
+    # required metric filter parked there still counts.
+    #
+    # An outer join's ON clause does not filter the result, with one exception
+    # that matters: a conjunct that reads only the nullable side removes those
+    # rows from the match, so they contribute NULL to any aggregate over that
+    # side. That is exactly how a date spine query applies a metric's filters,
+    # and treating it as absent reported the correct form as a violation. The
+    # exception is deliberately narrow: it needs every column in the conjunct to
+    # belong to the outer-joined alias, and it does not make COUNT(*) safe,
+    # which still counts the preserved left row.
     for join in select.args.get("joins") or []:
         on = join.args.get("on")
         side = (join.args.get("side") or "").upper()
-        if side in {"LEFT", "RIGHT", "FULL"}:
-            target = join.this
-            alias = (getattr(target, "alias", "") or getattr(target, "name", "")).lower()
-            if alias:
-                scope.outer_join_aliases.add(alias)
-        if on is not None:
-            scope.join_conditions.extend(_conjuncts(on))
-        if on is not None and side not in {"LEFT", "RIGHT", "FULL"}:
-            scope.predicates.extend(_conjuncts(on))
+        outer = side in {"LEFT", "RIGHT", "FULL"}
+        target = join.this
+        alias = (getattr(target, "alias", "") or getattr(target, "name", "")).lower()
+        if outer and alias:
+            scope.outer_join_aliases.add(alias)
+        if on is None:
+            continue
+        conjuncts = _conjuncts(on)
+        scope.join_conditions.extend(conjuncts)
+        if not outer:
+            scope.predicates.extend(conjuncts)
+        elif alias:
+            scope.predicates.extend(c for c in conjuncts if _only_reads(c, alias))
 
     # Column references, without descending into nested scopes.
     for node in own_nodes(select):
@@ -543,28 +566,57 @@ def _build_scope(name: str, select: exp.Select, cte_grains: CteIndex, catalog: C
     return scope
 
 
+def _only_reads(node: exp.Expression, alias: str) -> bool:
+    """True when every column reference in the node is qualified with alias."""
+    columns = list(node.find_all(exp.Column))
+    return bool(columns) and all((c.table or "").lower() == alias for c in columns)
+
+
+def _branch_selects(statement: exp.Expression) -> list[exp.Select]:
+    """The SELECTs a statement is made of.
+
+    A set operation is a read like any other, and each arm of it is a scope in
+    its own right. Treating UNION ALL as an unknown statement kind refused
+    correct queries as though they were DDL.
+    """
+    if isinstance(statement, exp.Select):
+        return [statement]
+    if isinstance(statement, exp.SetOperation):
+        return [s for side in (statement.left, statement.right) for s in _branch_selects(side)]
+    return []
+
+
+def statement_kind(statement: exp.Expression) -> str:
+    """SELECT for anything that only reads, otherwise the node name."""
+    if _branch_selects(statement):
+        return "SELECT"
+    return type(statement).__name__.upper()
+
+
 def analyse(sql: str, catalog: Catalog, dialect: str = "duckdb") -> Analysis:
     """Parse and model a candidate statement."""
     statements = parse_statements(sql, dialect)
-    kinds = [type(s).__name__.upper() for s in statements]
+    kinds = [statement_kind(s) for s in statements]
 
     scopes: list[Scope] = []
     cte_grains: CteIndex = {}
 
     for statement in statements:
-        with_clause = statement.args.get("with_") if isinstance(statement, exp.Select) else None
-        if with_clause is not None:
-            for cte in with_clause.expressions:
-                body = cte.this
-                if isinstance(body, exp.Select):
-                    cte_grains[cte.alias.lower()] = (_select_grain(body), _is_single_row(body))
-                    scopes.append(_build_scope(f"cte:{cte.alias}", body, dict(cte_grains), catalog))
-        if isinstance(statement, exp.Select):
-            # Derived tables in the FROM of the main select are their own scopes.
-            for sub in statement.find_all(exp.Subquery):
+        branches = _branch_selects(statement)
+        for index, branch in enumerate(branches):
+            with_clause = branch.args.get("with_")
+            if with_clause is not None:
+                for cte in with_clause.expressions:
+                    body = cte.this
+                    if isinstance(body, exp.Select):
+                        cte_grains[cte.alias.lower()] = (_select_grain(body), _is_single_row(body))
+                        scopes.append(_build_scope(f"cte:{cte.alias}", body, dict(cte_grains), catalog))
+            # Derived tables in the FROM of the select are their own scopes.
+            for sub in branch.find_all(exp.Subquery):
                 if isinstance(sub.this, exp.Select) and sub.alias:
                     scopes.append(_build_scope(f"derived:{sub.alias}", sub.this, dict(cte_grains), catalog))
-            scopes.append(_build_scope("main", statement, dict(cte_grains), catalog))
+            name = "main" if len(branches) == 1 else f"branch:{index + 1}"
+            scopes.append(_build_scope(name, branch, dict(cte_grains), catalog))
 
     return Analysis(
         sql=sql,

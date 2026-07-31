@@ -142,8 +142,13 @@ def _check_scope(ctx: CheckContext, scope: Scope) -> list[Finding]:
             )
 
     # 3. A many-side table joined but never used: pure fan-out, no benefit.
+    # A bridge does count as used: fct_order_items contributes no column of its
+    # own when it is only there to reach dim_product, but removing it would
+    # break the path, so reporting it as a pointless join was wrong.
     for edge in fanout_edges:
         used = _columns_from(scope, [edge.right_alias])
+        if _is_bridge(scope, edge):
+            continue
         if not used and any(s.multiplied for s in scope.sources.values()):
             findings.append(
                 Finding(
@@ -182,6 +187,18 @@ def _check_scope(ctx: CheckContext, scope: Scope) -> list[Finding]:
         )
 
     return findings
+
+
+def _is_bridge(scope: Scope, edge) -> bool:
+    """True when a later join reaches another table through this one's alias."""
+    for other in scope.joins:
+        if other is edge:
+            continue
+        for left, right in other.keys:
+            for key in (left, right):
+                if key.lower().startswith(f"{edge.right_alias}."):
+                    return True
+    return False
 
 
 def _key_of(scope: Scope, alias: str) -> str:

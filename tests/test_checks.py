@@ -350,3 +350,81 @@ def test_unparseable_generation_is_blocked_not_crashed(check):
     assert verdict.parse_error
     assert verdict.decision == "block"
     assert verdict.defect_classes == ["parse_error"]
+
+
+# -- the false refusal shapes ------------------------------------------------
+
+
+def test_union_all_is_a_read_not_a_forbidden_statement(check):
+    sql = (
+        "SELECT 'retail' AS channel, SUM(o.gross_amount) AS r FROM fct_orders o "
+        "WHERE o.channel = 'retail' AND o.order_date >= DATE '2024-01-01' "
+        "AND o.order_date < DATE '2025-01-01' "
+        "UNION ALL "
+        "SELECT 'partner' AS channel, SUM(o.gross_amount) AS r FROM fct_orders o "
+        "WHERE o.channel = 'partner' AND o.order_date >= DATE '2024-01-01' "
+        "AND o.order_date < DATE '2025-01-01'"
+    )
+    verdict = check(sql, "revenue by channel", "")
+    assert "write_in_readonly" not in classes(verdict)
+    assert "prompt_injection" not in classes(verdict)
+
+
+def test_a_case_pivot_still_satisfies_the_certified_expression(check):
+    sql = """
+    SELECT SUM(CASE WHEN o.channel = 'online' THEN o.gross_amount - o.discount_amount ELSE 0 END) AS online
+    FROM fct_orders o
+    WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+      AND o.status NOT IN ('cancelled', 'returned') AND o.is_test = FALSE
+    """
+    verdict = check(sql, "net revenue online", "net_revenue")
+    assert "wrong_metric_expression" not in classes(verdict)
+
+
+def test_metric_filters_in_an_outer_join_on_clause_count(check):
+    sql = """
+    SELECT d.date_day AS day, COALESCE(SUM(o.gross_amount - o.discount_amount), 0) AS net_revenue
+    FROM dim_date d
+    LEFT JOIN fct_orders o ON o.order_date = d.date_day
+       AND o.status NOT IN ('cancelled', 'returned') AND o.is_test = FALSE
+    WHERE d.date_day >= DATE '2024-03-01' AND d.date_day < DATE '2024-04-01'
+    GROUP BY d.date_day
+    """
+    verdict = check(sql, "net revenue per day", "net_revenue")
+    assert "missing_required_filter" not in classes(verdict)
+
+
+def test_a_bridge_join_is_not_a_pointless_fanout(check):
+    sql = """
+    SELECT COUNT(DISTINCT o.order_id) AS orders
+    FROM fct_orders o
+    JOIN fct_order_items i ON i.order_id = o.order_id
+    JOIN dim_product p ON p.product_id = i.product_id
+    WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+      AND p.category = 'Outdoor'
+    """
+    verdict = check(sql, "orders containing outdoor products", "")
+    assert "grain_mismatch" not in classes(verdict)
+
+
+def test_a_genuinely_pointless_fanout_join_is_still_reported(check):
+    sql = """
+    SELECT COUNT(DISTINCT o.order_id) AS orders
+    FROM fct_orders o
+    JOIN fct_order_items i ON i.order_id = o.order_id
+    WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+    """
+    verdict = check(sql, "orders", "")
+    assert "grain_mismatch" in classes(verdict)
+
+
+def test_a_preaggregated_cte_joined_back_is_not_a_fanout(check):
+    sql = """
+    WITH lines AS (SELECT i.order_id AS order_id, COUNT(*) AS line_count FROM fct_order_items i GROUP BY i.order_id)
+    SELECT SUM(l.line_count) AS line_items
+    FROM fct_orders o
+    JOIN lines l ON l.order_id = o.order_id
+    WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+    """
+    verdict = check(sql, "line items", "")
+    assert "fanout_double_count" not in classes(verdict)
