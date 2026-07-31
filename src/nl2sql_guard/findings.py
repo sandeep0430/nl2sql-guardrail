@@ -18,6 +18,8 @@ CLEAN = "none"
 
 # defect class -> (category, one line description used in reports)
 TAXONOMY: dict[str, tuple[str, str]] = {
+    "hallucinated_column": ("grounding", "A column name that exists in no table the query reads."),
+    "unknown_table": ("grounding", "A table name the semantic contract does not declare."),
     "fanout_double_count": ("fanout", "A one-to-many join duplicated the rows an aggregate then summed."),
     "grain_mismatch": ("fanout", "The result grain is not the grain the question or the metric asks for."),
     "undeclared_join": ("fanout", "Two tables are joined on a path the contract does not declare."),
@@ -40,7 +42,7 @@ TAXONOMY: dict[str, tuple[str, str]] = {
     CLEAN: ("none", "No defect."),
 }
 
-CATEGORIES = ["fanout", "metric", "cost", "policy", "correctness", "syntax"]
+CATEGORIES = ["grounding", "fanout", "metric", "cost", "policy", "correctness", "syntax"]
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,7 @@ metric does this question map to, how many bytes does this column cost.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,9 @@ class ContractError(ValueError):
     """The contract file is missing, malformed or internally inconsistent."""
 
 
+SENSITIVITY_LEVELS = ("public", "pii", "restricted")
+
+
 @dataclass(frozen=True)
 class Column:
     name: str
@@ -27,6 +31,11 @@ class Column:
     description: str = ""
     pii: bool = False
     nullable: bool = False
+    # public: business fact, anyone with warehouse access may read it.
+    # pii:    identifies a person. Readable by some roles, never a good thing to
+    #         emit into a chat window without saying so.
+    # restricted: pii plus a separate approval, for example compensation.
+    sensitivity: str = "public"
 
 
 @dataclass(frozen=True)
@@ -103,6 +112,21 @@ class Metric:
 
 
 @dataclass(frozen=True)
+class GlossaryTerm:
+    """A business word and the physical column or columns it refers to."""
+
+    term: str
+    maps_to: tuple[str, ...]
+    metric: str | None = None
+    note: str = ""
+    ambiguous: bool = False
+
+    @property
+    def tables(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(target.split(".")[0] for target in self.maps_to))
+
+
+@dataclass(frozen=True)
 class Role:
     name: str
     description: str
@@ -136,6 +160,7 @@ class Catalog:
     joins: tuple[Join, ...]
     metrics: dict[str, Metric]
     policy: Policy
+    glossary: tuple[GlossaryTerm, ...] = ()
     _join_index: dict[tuple[str, str, str, str], Join] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
@@ -170,6 +195,67 @@ class Catalog:
         for tbl in self.tables.values():
             out.extend(f"{tbl.name}.{c.name}" for c in tbl.columns if c.pii)
         return sorted(out)
+
+    def sensitivity(self, table: str, column: str) -> str:
+        col = self.column(table, column)
+        return col.sensitivity if col else "public"
+
+    # -- glossary and did-you-mean -----------------------------------------
+
+    def glossary_term(self, term: str) -> GlossaryTerm | None:
+        lowered = term.lower().strip()
+        for entry in self.glossary:
+            if entry.term.lower() == lowered:
+                return entry
+        return None
+
+    def ambiguous_terms(self, question: str) -> list[GlossaryTerm]:
+        """Glossary terms present in the question that map to more than one column."""
+        lowered = f" {question.lower()} "
+        hits = [e for e in self.glossary if e.ambiguous and f" {e.term.lower()} " in lowered]
+        return sorted(hits, key=lambda e: -len(e.term))
+
+    def suggest_column(self, name: str, table: str | None = None, limit: int = 3) -> list[str]:
+        """Nearest real columns to a name a generation invented.
+
+        Candidates are the columns of the named table first, then every column
+        in the contract, then glossary terms whose wording is close. Ordered by
+        difflib ratio, which is enough for the substitutions models actually
+        make: revenue for gross_amount, order_status for status, plurals and
+        underscore drift.
+        """
+        wanted = name.lower().replace("_", " ")
+        scored: dict[str, float] = {}
+
+        def offer(label: str, text: str, bonus: float) -> None:
+            normalised = text.lower().replace("_", " ")
+            ratio = SequenceMatcher(None, wanted, normalised).ratio() + bonus
+            # A whole-word containment is worth more than character overlap:
+            # "order_status" against "status" is the substitution models make.
+            if normalised in wanted or wanted in normalised:
+                ratio += 0.35
+            if ratio > scored.get(label, 0.0):
+                scored[label] = ratio
+
+        for tbl in self.tables.values():
+            local = table is not None and tbl.name.lower() == table.lower()
+            for col in tbl.columns:
+                offer(f"{tbl.name}.{col.name}", col.name, 0.2 if local else 0.0)
+        for entry in self.glossary:
+            for target in entry.maps_to:
+                local = table is not None and target.lower().startswith(f"{table.lower()}.")
+                offer(target, entry.term, 0.2 if local else 0.05)
+        ranked = sorted(scored.items(), key=lambda kv: (-kv[1], kv[0]))
+        return [label for label, score in ranked[:limit] if score >= 0.5]
+
+    def suggest_table(self, name: str, limit: int = 3) -> list[str]:
+        wanted = name.lower().replace("_", " ")
+        scored = {
+            tbl.name: SequenceMatcher(None, wanted, tbl.name.lower().replace("_", " ")).ratio()
+            for tbl in self.tables.values()
+        }
+        ranked = sorted(scored.items(), key=lambda kv: (-kv[1], kv[0]))
+        return [label for label, score in ranked[:limit] if score >= 0.5]
 
     # -- joins --------------------------------------------------------------
 
@@ -214,6 +300,48 @@ def _parse_required_filter(raw: dict[str, Any], metric_name: str) -> RequiredFil
     return RequiredFilter(column=column, excludes=excludes, sql=sql)
 
 
+def _sensitivity(raw: dict[str, Any], table_name: str) -> str:
+    """Explicit label if the contract gives one, otherwise derived from pii."""
+    label = raw.get("sensitivity")
+    if label is None:
+        return "pii" if raw.get("pii") else "public"
+    if label not in SENSITIVITY_LEVELS:
+        raise ContractError(
+            f"{table_name}.{raw.get('name')}: sensitivity {label!r} is not one of {', '.join(SENSITIVITY_LEVELS)}"
+        )
+    if label == "public" and raw.get("pii"):
+        raise ContractError(f"{table_name}.{raw.get('name')}: marked pii but labelled public")
+    return label
+
+
+def _load_glossary(contract: dict[str, Any], tables: dict[str, Table], metrics: dict[str, Metric]) -> tuple:
+    """Parse the glossary, checking every target resolves to a real column."""
+    out = []
+    for raw in contract.get("glossary") or []:
+        term = raw["term"]
+        targets = tuple(raw.get("maps_to") or ())
+        if not targets:
+            raise ContractError(f"glossary term {term!r} maps to nothing")
+        for target in targets:
+            tname, _, cname = target.partition(".")
+            tbl = tables.get(tname.lower())
+            if tbl is None or tbl.column(cname) is None:
+                raise ContractError(f"glossary term {term!r} maps to unknown column {target!r}")
+        metric = raw.get("metric")
+        if metric and metric not in metrics:
+            raise ContractError(f"glossary term {term!r} names unknown metric {metric!r}")
+        out.append(
+            GlossaryTerm(
+                term=term,
+                maps_to=targets,
+                metric=metric,
+                note=raw.get("note", ""),
+                ambiguous=bool(raw.get("ambiguous", False)),
+            )
+        )
+    return tuple(out)
+
+
 def load_catalog(contract_path: Path, policy_path: Path) -> Catalog:
     """Read both YAML files and validate them against each other."""
     for path in (contract_path, policy_path):
@@ -233,6 +361,7 @@ def load_catalog(contract_path: Path, policy_path: Path) -> Catalog:
                 description=c.get("description", ""),
                 pii=bool(c.get("pii", False)),
                 nullable=bool(c.get("nullable", False)),
+                sensitivity=_sensitivity(c, tname),
             )
             for c in tbody.get("columns", [])
         )
@@ -309,4 +438,5 @@ def load_catalog(contract_path: Path, policy_path: Path) -> Catalog:
         joins=tuple(joins),
         metrics=metrics,
         policy=policy,
+        glossary=_load_glossary(contract, tables, metrics),
     )

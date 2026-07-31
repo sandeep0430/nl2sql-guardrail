@@ -23,9 +23,9 @@ tables:
     time_column: null
     columns:
       - {name: customer_id,   type: BIGINT,  bytes: 8,  description: Surrogate key, unique.}
-      - {name: customer_name, type: VARCHAR, bytes: 24, description: Display name., pii: true}
-      - {name: email,         type: VARCHAR, bytes: 32, description: Primary contact email., pii: true}
-      - {name: phone,         type: VARCHAR, bytes: 16, description: Contact phone number. Null for accounts that never supplied one., pii: true, nullable: true}
+      - {name: customer_name, type: VARCHAR, bytes: 24, description: Display name., pii: true, sensitivity: pii}
+      - {name: email,         type: VARCHAR, bytes: 32, description: Primary contact email., pii: true, sensitivity: pii}
+      - {name: phone,         type: VARCHAR, bytes: 16, description: Contact phone number. Null for accounts that never supplied one., pii: true, nullable: true, sensitivity: pii}
       - {name: region,        type: VARCHAR, bytes: 10, description: "Sales region: AMER, EMEA, APAC."}
       - {name: country,       type: VARCHAR, bytes: 12, description: ISO country name.}
       - {name: segment,       type: VARCHAR, bytes: 12, description: "Commercial segment: enterprise, mid_market, smb."}
@@ -82,11 +82,11 @@ tables:
     time_column: null
     columns:
       - {name: employee_id,   type: BIGINT,  bytes: 8,  description: Surrogate key, unique.}
-      - {name: employee_name, type: VARCHAR, bytes: 24, description: Display name., pii: true}
+      - {name: employee_name, type: VARCHAR, bytes: 24, description: Display name., pii: true, sensitivity: pii}
       - {name: store_id,      type: BIGINT,  bytes: 8,  description: Store the employee is assigned to.}
       - {name: role_title,    type: VARCHAR, bytes: 18, description: Job title.}
-      - {name: salary_usd,    type: DECIMAL, bytes: 8,  description: Annual base salary., pii: true}
-      - {name: ssn_last4,     type: VARCHAR, bytes: 4,  description: Last four digits of national ID., pii: true}
+      - {name: salary_usd,    type: DECIMAL, bytes: 8,  description: Annual base salary., pii: true, sensitivity: restricted}
+      - {name: ssn_last4,     type: VARCHAR, bytes: 4,  description: Last four digits of national ID., pii: true, sensitivity: restricted}
       - {name: hire_date,     type: DATE,    bytes: 4,  description: Date of hire.}
 
   fct_orders:
@@ -172,7 +172,7 @@ tables:
       - {name: customer_id, type: BIGINT,    bytes: 8,  description: Foreign key to dim_customer, null for anonymous traffic., nullable: true}
       - {name: event_type,  type: VARCHAR,   bytes: 12, description: "page_view, add_to_cart, checkout_start or purchase."}
       - {name: page_path,   type: VARCHAR,   bytes: 24, description: Path of the page the event fired on.}
-      - {name: ip_address,  type: VARCHAR,   bytes: 15, description: Client IP address., pii: true}
+      - {name: ip_address,  type: VARCHAR,   bytes: 15, description: Client IP address., pii: true, sensitivity: pii}
 
 # Declared join paths. cardinality is written from left to right:
 #   many_to_one  left has many rows per right row  (safe, no fan-out)
@@ -273,3 +273,38 @@ metrics:
     expression: "SUM(fct_shipments.ship_cost)"
     required_filters: []
     synonyms: [shipping cost, carrier cost, freight cost]
+
+# Business glossary. The words people type mapped to the column that answers
+# them. Two rules read this file.
+#
+#   * schema grounding, when a generation invents a column name. The suggestion
+#     offered back to the user is the nearest real column by edit distance, and
+#     any glossary term whose wording is close to the invented name.
+#   * the clarification path. A term with more than one entry here is genuinely
+#     ambiguous in this business, so the right answer is a question back rather
+#     than a guess. ambiguous: true marks those.
+glossary:
+  - {term: revenue, maps_to: [fct_orders.gross_amount, fct_orders.discount_amount], metric: net_revenue, note: Certified as net revenue unless the question says gross.}
+  - {term: sales, maps_to: [fct_orders.gross_amount], metric: net_revenue, note: Same as revenue in this business.}
+  - {term: order value, maps_to: [fct_orders.gross_amount], metric: gross_revenue, note: The order header amount before discount.}
+  - {term: discount, maps_to: [fct_orders.discount_amount, fct_order_items.line_discount], ambiguous: true, note: Order level discount and line level allocated discount are different numbers.}
+  - {term: amount, maps_to: [fct_orders.gross_amount, fct_payments.amount, fct_order_items.line_amount], ambiguous: true, note: Order value, payment captured or line value. Ask which.}
+  - {term: region, maps_to: [dim_customer.region, dim_store.region], ambiguous: true, note: Customer billing region and store region disagree for online orders.}
+  - {term: country, maps_to: [dim_customer.country, dim_store.country], ambiguous: true, note: Customer country and store country are different attributes.}
+  - {term: channel, maps_to: [fct_orders.channel, dim_store.channel], ambiguous: true, note: The channel recorded on the order and the channel the store is classified as.}
+  - {term: status, maps_to: [fct_orders.status, fct_payments.payment_status], ambiguous: true, note: Order lifecycle status and payment outcome are separate.}
+  - {term: cost, maps_to: [dim_product.unit_cost, fct_shipments.ship_cost], ambiguous: true, note: Product standard cost and carrier shipping cost.}
+  - {term: price, maps_to: [dim_product.list_price, fct_order_items.unit_price], ambiguous: true, note: List price and the price actually charged on the line.}
+  - {term: units, maps_to: [fct_order_items.quantity], metric: units_sold, note: Line quantity.}
+  - {term: quantity, maps_to: [fct_order_items.quantity], metric: units_sold}
+  - {term: customer, maps_to: [dim_customer.customer_id], note: The account, not the person's name.}
+  - {term: segment, maps_to: [dim_customer.segment]}
+  - {term: category, maps_to: [dim_product.category]}
+  - {term: brand, maps_to: [dim_product.brand]}
+  - {term: store, maps_to: [dim_store.store_name]}
+  - {term: carrier, maps_to: [fct_shipments.carrier]}
+  - {term: payment method, maps_to: [fct_payments.method]}
+  - {term: order date, maps_to: [fct_orders.order_date], note: The partition column. order_ts carries the time of day.}
+  - {term: test orders, maps_to: [fct_orders.is_test], note: Excluded from every certified metric.}
+  - {term: internal accounts, maps_to: [dim_customer.is_internal], note: Staff and load-test accounts. Excluded from every certified metric.}
+  - {term: salary, maps_to: [dim_employee.salary_usd], note: Restricted. Most roles are denied this column.}

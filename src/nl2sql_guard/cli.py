@@ -364,12 +364,16 @@ def cmd_evaluate(args: argparse.Namespace, config: Config, catalog: Catalog, con
         f"sharpness {cal['holdout_sharpness_uncalibrated']:.4f} -> {cal['holdout_sharpness_fitted']:.4f}"
     )
     without = report["without_guardrails"]
-    console.print(
-        f"without the guardrail: {without['executed_without_error']} of {without['defective_executed']} "
-        f"defective generations executed with no error, {without['wrong_value_returned']} returned a "
-        f"different number than the reference, median absolute relative error "
-        f"{without['median_absolute_relative_error']:.1%}"
-    )
+    if without["defective_executed"]:
+        median = without["median_absolute_relative_error"]
+        console.print(
+            f"without the guardrail: {without['executed_without_error']} of {without['defective_executed']} "
+            f"defective generations executed with no error, {without['wrong_value_returned']} returned a "
+            "different number than the reference, median absolute relative error "
+            + (f"{median:.1%}" if median is not None else "not measurable")
+        )
+    else:
+        console.print("without the guardrail: not measured, this run skipped warehouse execution")
     rep = report["repair"]
     console.print(
         f"repair: {rep['candidates_repaired']} defective generations rewritten, "

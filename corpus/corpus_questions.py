@@ -63,6 +63,12 @@ ORDER BY net_revenue DESC
                 "omitted the cancelled and returned exclusion the certified metric requires",
                 sub=[("  AND o.status NOT IN ('cancelled', 'returned')\n", "")],
             ),
+            C(
+                "hallucinated_column",
+                "assumed a net_revenue column on the fact table because most retail schemas have one",
+                sub=[("SUM(o.gross_amount - o.discount_amount)", "SUM(o.net_revenue)")],
+                executable=False,
+            ),
         ],
     ),
     Q(
@@ -99,6 +105,12 @@ ORDER BY net_revenue DESC
                 "left the load test orders in",
                 sub=[("  AND o.is_test = FALSE\n", "")],
             ),
+            C(
+                "unknown_table",
+                "wrote the singular table name, which exists in plenty of warehouses and not in this one",
+                sub=[("FROM fct_orders o", "FROM fct_order o")],
+                executable=False,
+            ),
         ],
     ),
     Q(
@@ -129,6 +141,12 @@ ORDER BY order_month
                         "WHERE o.order_ts BETWEEN DATE '2024-01-01' AND DATE '2024-12-31'",
                     )
                 ],
+            ),
+            C(
+                "hallucinated_column",
+                "invented revenue_amount on the order header",
+                sub=[("o.gross_amount - o.discount_amount", "o.revenue_amount")],
+                executable=False,
             ),
         ],
     ),
@@ -176,6 +194,12 @@ LIMIT 10
                 ],
                 executable=False,
             ),
+            C(
+                "unknown_table",
+                "reached for a stg_ table name from a different project's dbt layer",
+                sub=[("JOIN dim_store s ON o.store_id = s.store_id", "JOIN stg_stores s ON o.store_id = s.store_id")],
+                executable=False,
+            ),
         ],
     ),
     Q(
@@ -200,6 +224,12 @@ WHERE c.segment = 'enterprise'
                 "wrong_metric_expression",
                 "subtracted discount, which is net revenue not gross revenue",
                 sub=[("SUM(o.gross_amount) AS gross_revenue", "SUM(o.gross_amount - o.discount_amount) AS gross_revenue")],
+            ),
+            C(
+                "hallucinated_column",
+                "filtered on customer_segment, which is what the column is called in the CRM and not here",
+                sub=[("c.segment = 'enterprise'", "c.customer_segment = 'enterprise'")],
+                executable=False,
             ),
         ],
     ),
@@ -233,6 +263,15 @@ ORDER BY net_revenue DESC
                         "JOIN dim_customer c ON o.customer_id = c.customer_id\nLEFT JOIN fct_shipments sh ON sh.order_id = o.order_id",
                     )
                 ],
+            ),
+            C(
+                "hallucinated_column",
+                "grouped by an unqualified sales_channel, a name that is on neither table",
+                sub=[
+                    ("       o.channel AS channel,", "       sales_channel AS channel,"),
+                    ("GROUP BY c.segment, o.channel", "GROUP BY c.segment, sales_channel"),
+                ],
+                executable=False,
             ),
         ],
     ),

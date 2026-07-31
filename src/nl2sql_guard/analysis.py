@@ -72,6 +72,9 @@ class Source:
     alias: str
     kind: str  # "table", "cte", "derived", "unknown"
     table: str | None  # physical table name when kind == "table"
+    # The name as written, kept even when it resolves to nothing, so the
+    # grounding rule can say which name was invented.
+    raw_name: str = ""
     unique_keys: frozenset[str] = frozenset()
     single_row: bool = False
     # Aliases whose join fanned the row set out: a one-to-many edge or a
@@ -123,7 +126,7 @@ class ColumnRef:
     alias: str | None
     column: str
     table: str | None
-    resolution: str  # "resolved", "ambiguous", "unknown"
+    resolution: str  # "resolved", "derived", "missing", "ambiguous", "unknown"
     candidates: tuple[str, ...] = ()
 
     @property
@@ -233,6 +236,12 @@ def _resolve_column(node: exp.Column, scope: Scope, catalog: Catalog) -> ColumnR
         if source is None:
             return ColumnRef(node.sql(), qualifier, name, None, "unknown")
         if source.table:
+            if catalog.column(source.table, name) is None:
+                # The alias points at a real table that has no such column: the
+                # generation invented a name. "missing" rather than "unknown" so
+                # the physical table is still carried and the grounding rule can
+                # offer a suggestion from that table's columns.
+                return ColumnRef(node.sql(), qualifier, name, source.table, "missing")
             return ColumnRef(node.sql(), qualifier, name, source.table, "resolved")
         # A CTE or derived table: the reference is unambiguous, the physical
         # table it came from is resolved in that source's own scope.
@@ -258,11 +267,13 @@ def _source_from_node(node: exp.Expression, cte_grains: CteIndex, catalog: Catal
         alias = (node.alias or name).lower()
         if name.lower() in cte_grains:
             keys, single = cte_grains[name.lower()]
-            return Source(alias=alias, kind="cte", table=None, unique_keys=keys, single_row=single)
+            return Source(alias=alias, kind="cte", table=None, raw_name=name, unique_keys=keys, single_row=single)
         if catalog.has_table(name):
             tbl = catalog.table(name)
-            return Source(alias=alias, kind="table", table=tbl.name, unique_keys=frozenset(tbl.grain))
-        return Source(alias=alias, kind="unknown", table=None)
+            return Source(
+                alias=alias, kind="table", table=tbl.name, raw_name=name, unique_keys=frozenset(tbl.grain)
+            )
+        return Source(alias=alias, kind="unknown", table=None, raw_name=name)
     if isinstance(node, exp.Subquery):
         alias = (node.alias or "derived").lower()
         inner = node.this if isinstance(node.this, exp.Select) else None
