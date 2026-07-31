@@ -86,7 +86,7 @@ class Config:
     max_scan_gb: float = field(default_factory=lambda: _env_float("MAX_SCAN_GB", 50.0))
     large_table_rows: int = field(default_factory=lambda: _env_int("LARGE_TABLE_ROWS", 5_000_000))
     default_lookback_days: int = field(default_factory=lambda: _env_int("DEFAULT_LOOKBACK_DAYS", 90))
-    wide_table_columns: int = field(default_factory=lambda: _env_int("WIDE_TABLE_COLUMNS", 8))
+    wide_table_columns: int = field(default_factory=lambda: _env_int("WIDE_TABLE_COLUMNS", 6))
 
     # Decision thresholds. A query is blocked when it carries a finding at or
     # above block_severity, or when confidence falls below review_below.

@@ -68,7 +68,7 @@ def time_window(analysis: Analysis, table: Table) -> tuple[bool, int | None]:
     hi: date | None = None
     for column in candidates:
         for scope in analysis.scopes:
-            for pred in scope.predicates:
+            for pred in [*scope.predicates, *scope.join_conditions]:
                 for node in own_nodes(pred):
                     if isinstance(node, exp.Between) and _is_col(node.this, scope, analysis.catalog, table.name, column):
                         has_predicate = True
@@ -172,15 +172,61 @@ def check_cost(ctx: CheckContext) -> list[Finding]:
                 )
             )
 
-    # Unbounded scans of large facts.
+    # Unbounded scans of large facts. A fact with its own time predicate is
+    # bounded outright. A fact with none, but joined on a declared path to one
+    # that is bounded, is reported at low severity: the engine may prune it
+    # dynamically from the join, or it may not, and that is worth saying without
+    # blocking an otherwise correct query.
+    explicitly_bounded = {
+        name
+        for name in ctx.analysis.tables
+        if (tbl := ctx.catalog.table(name)) is not None
+        and (tbl.time_column or tbl.partition_column)
+        and time_window(ctx.analysis, tbl)[0]
+    }
     for name in ctx.analysis.tables:
         table = ctx.catalog.table(name)
         if table is None or table.row_count < cfg.large_table_rows or not table.days_of_history:
             continue
-        bounded, _ = time_window(ctx.analysis, table)
-        if bounded:
-            continue
         bound_col = table.partition_column or table.time_column
+        if bound_col is None:
+            # The contract declares no time or partition column on this table,
+            # so there is no predicate the query could have added. Reporting it
+            # would be an instruction the caller cannot follow.
+            continue
+        if name in explicitly_bounded:
+            continue
+        anchor = next(
+            (
+                other
+                for other in explicitly_bounded
+                if ctx.catalog.joins_between(name, other)
+            ),
+            None,
+        )
+        if anchor:
+            findings.append(
+                Finding(
+                    rule="CST001",
+                    defect_class="unbounded_scan",
+                    severity="low",
+                    title=f"{name} is bounded only through its join to {anchor}",
+                    message=(
+                        f"{name} holds {table.row_count:,} rows and carries no predicate on {bound_col}. It is "
+                        f"joined to {anchor}, which is bounded, so an engine that pushes the join filter down "
+                        "will prune it. One that does not will read the whole table. Add the equivalent bound "
+                        f"on {name}.{bound_col} to make the pruning explicit."
+                    ),
+                    evidence={
+                        "table": name,
+                        "rows": table.row_count,
+                        "bound_column": bound_col,
+                        "bounded_through": anchor,
+                    },
+                    repair=None,
+                )
+            )
+            continue
         severity = "critical" if table.row_count >= 1_000_000_000 else "high"
         findings.append(
             Finding(

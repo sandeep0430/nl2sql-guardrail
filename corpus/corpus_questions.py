@@ -480,9 +480,10 @@ ORDER BY active_customers DESC
             C("none", "reference generation"),
             C(
                 "pii_exposure",
-                "added the customer email to the output so the answer could be actioned",
+                "added the customer display name to the output, run as the finance role which may read it",
+                role="finance",
                 sub=[
-                    ("SELECT c.region AS region,", "SELECT c.region AS region,\n       MIN(c.email) AS sample_email,"),
+                    ("SELECT c.region AS region,", "SELECT c.region AS region,\n       MIN(c.customer_name) AS sample_name,"),
                 ],
             ),
         ],
@@ -505,8 +506,8 @@ WHERE o.order_date >= DATE '2024-01-01'
         candidates=[
             C("none", "reference generation. The question is about cancellations, so the status filter is deliberately absent"),
             C(
-                "fanout_double_count",
-                "joined payments to look at method and inflated both counts",
+                "grain_mismatch",
+                "joined payments to look at method, so every count became a payment count",
                 sub=[
                     (
                         "FROM fct_orders o\n",
@@ -965,9 +966,14 @@ ORDER BY gross_margin DESC
         candidates=[
             C("none", "reference generation"),
             C(
-                "missing_required_filter",
-                "included returned orders in the margin",
-                sub=[("  AND o.status NOT IN ('cancelled', 'returned')\n", "")],
+                "fanout_double_count",
+                "joined payments to restrict to captured orders, multiplying every margin line",
+                sub=[
+                    (
+                        "JOIN dim_product p ON i.product_id = p.product_id",
+                        "JOIN dim_product p ON i.product_id = p.product_id\nJOIN fct_payments pay ON pay.order_id = o.order_id",
+                    )
+                ],
             ),
         ],
     ),
@@ -1023,9 +1029,14 @@ FROM per_order
         candidates=[
             C("none", "reference generation"),
             C(
-                "missing_required_filter",
-                "dropped the test order exclusion",
-                sub=[("    AND o.is_test = FALSE\n", "")],
+                "grain_mismatch",
+                "joined order items inside the CTE, so the payment count became a line count",
+                sub=[
+                    (
+                        "  JOIN fct_orders o ON o.order_id = p.order_id\n",
+                        "  JOIN fct_orders o ON o.order_id = p.order_id\n  JOIN fct_order_items i ON i.order_id = o.order_id\n",
+                    )
+                ],
             ),
         ],
     ),
@@ -1189,8 +1200,8 @@ FROM parcels
         candidates=[
             C("none", "reference generation"),
             C(
-                "fanout_double_count",
-                "joined order items as well, multiplying the parcel count by the line count",
+                "grain_mismatch",
+                "joined order items as well, so the parcel count became a line count",
                 sub=[
                     (
                         "  JOIN fct_orders o ON o.order_id = sh.order_id\n",
@@ -1277,7 +1288,8 @@ ORDER BY sessions DESC
             C("none", "reference generation"),
             C(
                 "pii_exposure",
-                "returned the client IP address so the answer could be deduplicated by hand",
+                "returned the client IP address so the answer could be deduplicated by hand, run as the break glass role",
+                role="admin",
                 sub=[
                     ("       COUNT(DISTINCT w.session_id) AS sessions", "       MIN(w.ip_address) AS sample_ip,\n       COUNT(DISTINCT w.session_id) AS sessions"),
                 ],
@@ -2289,9 +2301,14 @@ WHERE o.order_date >= DATE '2024-01-01'
         candidates=[
             C("none", "reference generation"),
             C(
-                "missing_required_filter",
-                "included cancelled orders, which shifts the median",
-                sub=[("  AND o.status NOT IN ('cancelled', 'returned')\n", "")],
+                "date_boundary",
+                "bounded the order timestamp inclusively, dropping the last day of the year",
+                sub=[
+                    (
+                        "WHERE o.order_date >= DATE '2024-01-01'\n  AND o.order_date < DATE '2025-01-01'",
+                        "WHERE o.order_ts BETWEEN DATE '2024-01-01' AND DATE '2024-12-31'",
+                    )
+                ],
             ),
         ],
     ),
@@ -2335,7 +2352,7 @@ WHERE s.region = 'EMEA'
     Q(
         id="q070",
         question="Give me net revenue by region for the whole of 2023 and 2024 with a running total.",
-        metric=None,
+        metric="net_revenue",
         complexity="nested_cte",
         value_column="net_revenue",
         sql="""
@@ -2408,7 +2425,8 @@ ORDER BY cart_to_purchase DESC
             ),
             C(
                 "pii_exposure",
-                "kept the customer email in the grouping",
+                "kept the customer email in the grouping, run as the support role which may read it",
+                role="support",
                 sub=[
                     ("SELECT c.region AS region,", "SELECT c.region AS region,\n       MIN(c.email) AS contact,"),
                 ],

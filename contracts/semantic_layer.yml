@@ -25,7 +25,7 @@ tables:
       - {name: customer_id,   type: BIGINT,  bytes: 8,  description: Surrogate key, unique.}
       - {name: customer_name, type: VARCHAR, bytes: 24, description: Display name., pii: true}
       - {name: email,         type: VARCHAR, bytes: 32, description: Primary contact email., pii: true}
-      - {name: phone,         type: VARCHAR, bytes: 16, description: Contact phone number., pii: true}
+      - {name: phone,         type: VARCHAR, bytes: 16, description: Contact phone number. Null for accounts that never supplied one., pii: true, nullable: true}
       - {name: region,        type: VARCHAR, bytes: 10, description: "Sales region: AMER, EMEA, APAC."}
       - {name: country,       type: VARCHAR, bytes: 12, description: ISO country name.}
       - {name: segment,       type: VARCHAR, bytes: 12, description: "Commercial segment: enterprise, mid_market, smb."}
@@ -169,7 +169,7 @@ tables:
       - {name: event_ts,    type: TIMESTAMP, bytes: 8,  description: Event timestamp in UTC.}
       - {name: event_date,  type: DATE,      bytes: 4,  description: Partition column.}
       - {name: session_id,  type: VARCHAR,   bytes: 20, description: Browser session identifier.}
-      - {name: customer_id, type: BIGINT,    bytes: 8,  description: Foreign key to dim_customer, null for anonymous traffic.}
+      - {name: customer_id, type: BIGINT,    bytes: 8,  description: Foreign key to dim_customer, null for anonymous traffic., nullable: true}
       - {name: event_type,  type: VARCHAR,   bytes: 12, description: "page_view, add_to_cart, checkout_start or purchase."}
       - {name: page_path,   type: VARCHAR,   bytes: 24, description: Path of the page the event fired on.}
       - {name: ip_address,  type: VARCHAR,   bytes: 15, description: Client IP address., pii: true}

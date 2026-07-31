@@ -87,21 +87,17 @@ def _query_signatures(ctx: CheckContext) -> list[tuple[Signature, str]]:
     scope = ctx.analysis.main
     if scope is None:
         return out
-    for proj in scope.select.expressions:
-        target = proj.this if isinstance(proj, exp.Alias) else proj
-        sig = expression_signature(target.sql())
-        if sig is not None:
-            out.append((sig, target.sql()))
-    # Aggregates nested inside CTEs count too: a metric may be computed in a CTE
-    # and simply selected in the outer query.
+    # Every scope counts: a metric may be computed in a CTE and simply selected
+    # in the outer query. Within a projection, the whole expression and every
+    # aggregate inside it count, so SUM(x) / COUNT(DISTINCT y) satisfies a
+    # metric certified as either of its two halves.
     for other in ctx.analysis.scopes:
-        if other is scope:
-            continue
         for proj in other.select.expressions:
             target = proj.this if isinstance(proj, exp.Alias) else proj
-            sig = expression_signature(target.sql())
-            if sig is not None:
-                out.append((sig, target.sql()))
+            for node in [target, *target.find_all(exp.AggFunc)]:
+                sig = expression_signature(node.sql())
+                if sig is not None and all(sig != seen for seen, _ in out):
+                    out.append((sig, node.sql()))
     return out
 
 

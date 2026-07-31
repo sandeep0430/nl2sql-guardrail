@@ -26,6 +26,7 @@ class Column:
     bytes: int
     description: str = ""
     pii: bool = False
+    nullable: bool = False
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,7 @@ def load_catalog(contract_path: Path, policy_path: Path) -> Catalog:
                 bytes=int(c["bytes"]),
                 description=c.get("description", ""),
                 pii=bool(c.get("pii", False)),
+                nullable=bool(c.get("nullable", False)),
             )
             for c in tbody.get("columns", [])
         )

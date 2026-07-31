@@ -17,6 +17,13 @@ from sqlglot import exp
 from ..findings import Finding
 from .context import CheckContext
 
+# Aggregates that hand back a value out of the column. AVG, SUM, COUNT and the
+# other statistics do not: an average salary by job title is a statistic, not a
+# salary, and reporting it as personal data in the output would be noise.
+VALUE_PRESERVING_AGGREGATES = (
+    exp.Min, exp.Max, exp.AnyValue, exp.ArrayAgg, exp.GroupConcat, exp.First, exp.Last,
+)
+
 
 def _statement_kind(statement: exp.Expression) -> str:
     return type(statement).__name__.upper()
@@ -173,9 +180,13 @@ def check_policy(ctx: CheckContext) -> list[Finding]:
     scope = ctx.analysis.main
     if scope is not None:
         pii_out: set[str] = set()
+        statistical_only = _statistical_columns(scope)
         for ref in scope.projected:
-            if ref.table and ctx.catalog.is_pii(ref.table, ref.column):
-                pii_out.add(f"{ref.table}.{ref.column}")
+            if not ref.table or not ctx.catalog.is_pii(ref.table, ref.column):
+                continue
+            if f"{ref.table}.{ref.column}" in statistical_only:
+                continue
+            pii_out.add(f"{ref.table}.{ref.column}")
         for alias in scope.star_sources:
             source = scope.sources.get(alias)
             table = ctx.catalog.table(source.table) if source and source.table else None
@@ -202,6 +213,29 @@ def check_policy(ctx: CheckContext) -> list[Finding]:
                 )
             )
     return findings
+
+
+def _statistical_columns(scope) -> set[str]:
+    """Columns that only ever appear inside an aggregate that hides the value."""
+    inside_statistic: set[str] = set()
+    inside_value: set[str] = set()
+    for proj in scope.select.expressions:
+        target = proj.this if isinstance(proj, exp.Alias) else proj
+        for node in [target, *target.find_all(exp.Expression)]:
+            if not isinstance(node, exp.AggFunc):
+                continue
+            bucket = inside_value if isinstance(node, VALUE_PRESERVING_AGGREGATES) else inside_statistic
+            for col in node.find_all(exp.Column):
+                qualifier = (col.table or "").lower()
+                source = scope.sources.get(qualifier)
+                if source and source.table:
+                    bucket.add(f"{source.table}.{col.name}")
+        if isinstance(target, exp.Column):
+            qualifier = (target.table or "").lower()
+            source = scope.sources.get(qualifier)
+            if source and source.table:
+                inside_value.add(f"{source.table}.{target.name}")
+    return inside_statistic - inside_value
 
 
 def _marker_hit(text: str, markers: tuple[str, ...]) -> str | None:

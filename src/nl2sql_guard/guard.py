@@ -79,8 +79,18 @@ class Guardrail:
         self.calibrator = calibrator or load_calibrator(config.calibration_file)
 
     def resolve_metric(self, question: str, metric_name: str | None) -> Metric | None:
+        """Which certified metric, if any, this question is asking for.
+
+        The mapping is an input, not a guess: in a deployment it comes from the
+        same retrieval step that gives the model its schema context. An empty
+        string means the caller has decided no certified metric applies, which
+        is different from None, which means the caller did not say and the
+        synonym matcher should try.
+        """
         if metric_name:
             return self.catalog.metric(metric_name)
+        if metric_name == "":
+            return None
         if question:
             return self.catalog.match_metric(question)
         return None
