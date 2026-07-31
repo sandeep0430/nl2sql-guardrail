@@ -360,7 +360,8 @@ def cmd_evaluate(args: argparse.Namespace, config: Config, catalog: Catalog, con
     console.print(
         f"\ncalibration on {cal['holdout_candidates']} held out candidates: "
         f"ECE {cal['holdout_ece_uncalibrated']:.4f} -> {cal['holdout_ece_fitted']:.4f}, "
-        f"Brier {cal['holdout_brier_uncalibrated']:.4f} -> {cal['holdout_brier_fitted']:.4f}"
+        f"Brier {cal['holdout_brier_uncalibrated']:.4f} -> {cal['holdout_brier_fitted']:.4f}, "
+        f"sharpness {cal['holdout_sharpness_uncalibrated']:.4f} -> {cal['holdout_sharpness_fitted']:.4f}"
     )
     without = report["without_guardrails"]
     console.print(

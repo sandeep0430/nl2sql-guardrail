@@ -147,6 +147,16 @@ def reliability_curve(probs: list[float], labels: list[int], bins: int = 10) -> 
 
 
 def expected_calibration_error(probs: list[float], labels: list[int], bins: int = 10) -> float:
+    """Weighted mean gap between predicted probability and observed rate.
+
+    ECE on its own cannot rank two scorers, and this repository publishes an ECE
+    number, so the limit is written down here rather than discovered later. A
+    predictor that answers with the base rate for every input has an ECE of
+    exactly zero and carries no information at all. ECE only says the numbers
+    are honest, never that they are useful. Read it next to sharpness, which is
+    zero for that same constant predictor, and next to the Brier score, which is
+    the sum of both effects. All three are reported by `nl2sql-guard evaluate`.
+    """
     curve = reliability_curve(probs, labels, bins)
     total = sum(b["count"] for b in curve)
     if total == 0:
@@ -154,3 +164,15 @@ def expected_calibration_error(probs: list[float], labels: list[int], bins: int 
     return float(
         sum(b["count"] / total * abs(b["predicted"] - b["observed"]) for b in curve if b["count"] > 0)
     )
+
+
+def sharpness(probs: list[float]) -> float:
+    """Variance of the predictions: how far the scorer commits away from the base rate.
+
+    The companion to ECE. A constant predictor is perfectly calibrated and has a
+    sharpness of zero, which is how you tell the difference between a scorer that
+    is honest and a scorer that is useful.
+    """
+    if not probs:
+        return 0.0
+    return float(np.var(np.asarray(probs, dtype=float)))

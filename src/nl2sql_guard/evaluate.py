@@ -34,6 +34,7 @@ from .confidence import (
     fit_calibrator,
     log_loss,
     reliability_curve,
+    sharpness,
 )
 from .corpus import CorpusItem, load_corpus
 from .execution import Comparison, Warehouse, compare
@@ -308,6 +309,11 @@ def _summarise(
             "holdout_ece_fitted": round(
                 expected_calibration_error(fitted_probs, holdout_labels, config.calibration_bins), 4
             ),
+            # Reported next to ECE on purpose: a scorer that returns the base
+            # rate every time has an ECE of zero and a sharpness of zero. ECE
+            # alone would rank it top. See confidence.expected_calibration_error.
+            "holdout_sharpness_uncalibrated": round(sharpness(uncalibrated_probs), 4),
+            "holdout_sharpness_fitted": round(sharpness(fitted_probs), 4),
             "reliability_uncalibrated": reliability_curve(uncalibrated_probs, holdout_labels, config.calibration_bins),
             "reliability_fitted": reliability_curve(fitted_probs, holdout_labels, config.calibration_bins),
         },
